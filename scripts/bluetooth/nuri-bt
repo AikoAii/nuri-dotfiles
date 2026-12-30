@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-bt [--dry-run] [--text] <status|menu>
+
+Bluetooth status and Rofi control menu backed by bluetoothctl.
+Gracefully degrades when BlueZ is stopped or no adapter is present.
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+text_mode=0
+action=""
+
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run) dry_run=1; shift ;;
+        --text)    text_mode=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            if [[ -z "$action" ]]; then
+                action="$1"
+                shift
+            else
+                nuri_err "Unexpected argument: $1"
+                usage >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+[[ -n "$action" ]] || action="status"
+
+nuri_resolve_context || true
+nuri_extend_path
+
+run_timed() {
+    local secs="$1"
+    shift
+    if nuri_has timeout; then
+        timeout --signal=TERM --kill-after=2 "${secs}s" "$@" 2>/dev/null
+    else
+        "$@" 2>/dev/null
+    fi
+}
+
+emit_status() {
+    local text="$1" class="$2" tooltip="$3"
+    if (( text_mode == 1 )); then
+        printf '%s\n' "$text"
+    else
+        printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' \
+            "$(nuri_json_escape "$text")" \
+            "$(nuri_json_escape "$class")" \
+            "$(nuri_json_escape "$tooltip")"
+    fi
+}
+
+signal_waybar() {
+    nuri_has pkill && pkill -RTMIN+6 -x waybar >/dev/null 2>&1 || true
+}
+
+bt_query() {
+    nuri_has bluetoothctl || return 127
+    local info
+    info="$(run_timed 3 bluetoothctl show)" || return 1
+    grep -qE '^Controller[[:space:]]+[[:xdigit:]:]+' <<< "$info" || return 2
+    printf '%s\n' "$info"
+}
+
+cmd_status() {
+    local info power devices count rc=0
+    info="$(bt_query)" || rc=$?
+    if (( rc == 127 )); then
+        emit_status "󰂲" "off" "Bluetooth: bluetoothctl not installed"
+        return 0
+    elif (( rc != 0 )); then
+        emit_status "󰂲" "off" "Bluetooth: unavailable or adapter missing"
+        return 0
+    fi
+
+    power="$(awk -F ': ' '/^[[:space:]]*Powered:/ { print $2; exit }' <<< "$info")"
+    if [[ "$power" != "yes" ]]; then
+        emit_status "󰂲" "off" "Bluetooth: powered off"
+        return 0
+    fi
+
+    devices="$(run_timed 3 bluetoothctl devices Connected || true)"
+    count="$(awk '/^Device / { n++ } END { print n+0 }' <<< "$devices")"
+    if (( count > 0 )); then
+        emit_status "󰂱 ${count}" "connected" "Bluetooth: ${count} device(s) connected"
+    else
+        emit_status "󰂯" "on" "Bluetooth: powered on (0 connected)"
+    fi
+}
+
+rofi_pick() {
+    local prompt="$1"
+    shift
+    local -a args=(-dmenu -i -p "$prompt")
+    if [[ -r "$NURI_CONFIG_ROOT/rofi/config.rasi" ]]; then
+        local staged_cfg
+        staged_cfg="$(nuri_stage_rofi 2>/dev/null || true)"
+        if [[ -n "$staged_cfg" ]]; then
+            local staged_theme="${staged_cfg%/*}/themes/menu.rasi"
+            [[ -r "$staged_theme" ]] && args=(-config "$staged_cfg" -theme "$staged_theme" -dmenu -i -p "$prompt")
+        fi
+    fi
+    printf '%s\n' "$@" | rofi "${args[@]}"
+}
+
+cmd_menu() {
+    if ! nuri_has bluetoothctl; then
+        nuri_notify "Nuri Bluetooth" "bluetoothctl is not installed" "normal"
+        return 127
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] bluetoothctl show && rofi menu (power/scan/devices)\n'
+        return 0
+    fi
+
+    nuri_has rofi || { nuri_notify "Nuri Bluetooth" "rofi is not installed" "critical"; return 127; }
+
+    local info power
+    if ! info="$(bt_query)"; then
+        nuri_notify "Nuri Bluetooth" "Bluetooth service is inactive or no adapter found" "normal"
+        return 1
+    fi
+
+    power="$(awk -F ': ' '/^[[:space:]]*Powered:/ { print $2; exit }' <<< "$info")"
+    local -a items=()
+    if [[ "$power" == "yes" ]]; then
+        items+=("Power Off" "Scan (5s)")
+        local line
+        while IFS= read -r line; do
+            [[ -n "$line" ]] && items+=("$line")
+        done < <(run_timed 3 bluetoothctl devices | awk '/^Device / { print }')
+    else
+        items+=("Power On")
+    fi
+
+    local choice mac
+    choice="$(rofi_pick "Bluetooth" "${items[@]}")" || return 0
+    case "$choice" in
+        "Power On")
+            run_timed 5 bluetoothctl power on >/dev/null || true
+            signal_waybar
+            ;;
+        "Power Off")
+            run_timed 5 bluetoothctl power off >/dev/null || true
+            signal_waybar
+            ;;
+        "Scan (5s)")
+            run_timed 6 bluetoothctl --timeout 5 scan on >/dev/null || true
+            nuri_notify "Nuri Bluetooth" "Scan complete"
+            ;;
+        Device\ *)
+            mac="$(awk '{ print $2 }' <<< "$choice")"
+            local bt_info=""
+            bt_info="$(run_timed 3 bluetoothctl info "$mac" || true)"
+            if grep -q 'Connected: yes' <<< "$bt_info"; then
+                run_timed 8 bluetoothctl disconnect "$mac" >/dev/null || true
+                nuri_notify "Nuri Bluetooth" "Disconnected $mac"
+            else
+                if run_timed 12 bluetoothctl connect "$mac" >/dev/null; then
+                    nuri_notify "Nuri Bluetooth" "Connected $mac"
+                else
+                    nuri_notify "Nuri Bluetooth" "Failed to connect $mac" "critical"
+                fi
+            fi
+            signal_waybar
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+}
+
+case "$action" in
+    status) cmd_status ;;
+    menu)   cmd_menu ;;
+    *)
+        nuri_err "Unknown action: $action"
+        usage >&2
+        exit 2
+        ;;
+esac

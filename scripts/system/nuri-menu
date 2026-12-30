@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+readonly SIG_REC=5
+readonly CLIP_LIMIT="${NURI_CLIP_LIMIT:-50}"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-menu [--dry-run] <command>
+
+Commands:
+  hub | apps | keybinds | clip | clip-clear | ocr | record
+  wallpaper | wallpaper-random | net | bt | power
+  terminal | fm | monitor | audio
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run) dry_run=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) break ;;
+    esac
+done
+
+action="${1:-hub}"
+
+nuri_resolve_context || true
+nuri_extend_path
+
+nuri_run_bin="$_script_dir/../session/nuri-run"
+nuri_power_bin="$_script_dir/../power/nuri-power"
+
+signal_waybar() {
+    local sig="$1"
+    [[ "$dry_run" == "1" ]] && return 0
+    nuri_has pkill && pkill "-RTMIN+${sig}" -x waybar >/dev/null 2>&1 || true
+}
+
+rofi_dmenu() {
+    local theme_name="$1" prompt="$2"
+    shift 2
+    local -a args=(-dmenu -i -p "$prompt")
+    if [[ -r "$NURI_CONFIG_ROOT/rofi/config.rasi" ]]; then
+        local staged_cfg staged_theme
+        staged_cfg="$(nuri_stage_rofi 2>/dev/null || true)"
+        if [[ -n "$staged_cfg" ]]; then
+            staged_theme="${staged_cfg%/*}/themes/${theme_name}.rasi"
+            args=(-config "$staged_cfg" -dmenu -i -p "$prompt")
+            [[ -r "$staged_theme" ]] && args+=(-theme "$staged_theme")
+        fi
+    fi
+    printf '%s\n' "$@" | rofi "${args[@]}"
+}
+
+launch_terminal() {
+    local -a term_cmd=()
+    if [[ -n "${TERMINAL:-}" ]] && nuri_has "${TERMINAL%% *}"; then
+        term_cmd=("$TERMINAL")
+    elif nuri_has foot; then
+        term_cmd=("$nuri_run_bin" --allow-missing-config foot)
+    elif nuri_has kitty; then
+        term_cmd=(kitty)
+    elif nuri_has alacritty; then
+        term_cmd=(alacritty)
+    else
+        nuri_notify "Nuri Terminal" "No supported terminal found (foot/kitty/alacritty)" "critical"
+        return 127
+    fi
+
+    if (( $# > 0 )); then
+        term_cmd+=(-e "$@")
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "${term_cmd[@]}")"
+        return 0
+    fi
+    exec "${term_cmd[@]}"
+}
+
+cmd_apps() {
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "$nuri_run_bin" rofi -show drun)"
+        return 0
+    fi
+    nuri_has rofi || { nuri_notify "Nuri Launcher" "rofi is not installed" "critical"; return 127; }
+    exec "$nuri_run_bin" rofi -show drun
+}
+
+format_keybinds() {
+    local kb_file="$NURI_CONFIG_ROOT/niri/keybinds.kdl"
+    if [[ ! -r "$kb_file" ]]; then
+        nuri_err "Keybinds file not found: $kb_file"
+        return 1
+    fi
+
+    awk '
+        /^[[:space:]]*(Mod|Alt|Ctrl|Shift|Print|XF86)/ && /\{/ {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            key = line
+            sub(/[[:space:]].*$/, "", key)
+            title = ""
+            if (match(line, /hotkey-overlay-title="[^"]+"/)) {
+                title = substr(line, RSTART + 22, RLENGTH - 23)
+            } else if (match(line, /\{[[:space:]]*[^};]+/)) {
+                title = substr(line, RSTART + 1, RLENGTH - 1)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", title)
+            }
+            if (title != "") {
+                gsub(/Mod\+/, "Super + ", key)
+                gsub(/\+/, " + ", key)
+                printf "%-30s  →  %s\n", key, title
+            }
+        }
+    ' "$kb_file"
+}
+
+cmd_keybinds() {
+    local -a rows=()
+    mapfile -t rows < <(format_keybinds)
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] keybinds parsed (%d entries)\n' "${#rows[@]}"
+        printf '%s\n' "${rows[@]:0:5}"
+        return 0
+    fi
+    nuri_has rofi || { nuri_notify "Nuri Keybinds" "rofi is not installed" "critical"; return 127; }
+    rofi_dmenu "keybinds" "Keybinds" "${rows[@]}" >/dev/null || true
+}
+
+cmd_clip() {
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] cliphist list | head -n %d | rofi | cliphist decode | wl-copy\n' "$CLIP_LIMIT"
+        return 0
+    fi
+    local c
+    for c in cliphist rofi wl-copy; do
+        nuri_has "$c" || { nuri_notify "Nuri Clipboard" "Missing dependency: $c" "critical"; return 127; }
+    done
+    local -a entries=()
+    mapfile -t entries < <(cliphist list 2>/dev/null | head -n "$CLIP_LIMIT")
+    if (( ${#entries[@]} == 0 )); then
+        nuri_notify "Nuri Clipboard" "Clipboard history is empty"
+        return 0
+    fi
+    local picked
+    picked="$(rofi_dmenu "clipboard" "Clipboard" "${entries[@]}")" || return 0
+    [[ -n "$picked" ]] || return 0
+    printf '%s\n' "$picked" | cliphist decode | wl-copy
+}
+
+cmd_clip_clear() {
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] rofi confirm -> cliphist wipe\n'
+        return 0
+    fi
+    nuri_has cliphist || { nuri_notify "Nuri Clipboard" "cliphist is not installed" "critical"; return 127; }
+    nuri_has rofi || { nuri_notify "Nuri Clipboard" "rofi is not installed" "critical"; return 127; }
+    local confirm
+    confirm="$(rofi_dmenu "clipboard" "Clear clipboard history?" "Cancel" "Clear history")" || return 0
+    if [[ "$confirm" == "Clear history" ]]; then
+        cliphist wipe
+        nuri_notify "Nuri Clipboard" "Clipboard history cleared"
+    fi
+}
+
+cmd_ocr() {
+    local missing=()
+    local dep
+    for dep in grim slurp tesseract wl-copy; do
+        nuri_has "$dep" || missing+=("$dep")
+    done
+    if (( ${#missing[@]} > 0 )); then
+        nuri_notify "Nuri OCR" "OCR unavailable; missing: ${missing[*]}" "normal"
+        return 127
+    fi
+
+    local installed="" ocr_lang=""
+    if installed="$(tesseract --list-langs 2>/dev/null | tail -n +2)"; then
+        local has_ind=0 has_eng=0
+        grep -Fxq 'ind' <<< "$installed" && has_ind=1
+        grep -Fxq 'eng' <<< "$installed" && has_eng=1
+        if (( has_ind == 1 && has_eng == 1 )); then
+            ocr_lang="ind+eng"
+        elif (( has_eng == 1 )); then
+            ocr_lang="eng"
+        elif (( has_ind == 1 )); then
+            ocr_lang="ind"
+        fi
+    fi
+
+    if [[ -z "$ocr_lang" ]]; then
+        nuri_notify "Nuri OCR" "Missing Tesseract language data (eng/ind)" "normal"
+        return 1
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        # shellcheck disable=SC2016
+        printf '[DRY-RUN] grim -t ppm -g "$(slurp)" - | tesseract stdin stdout -l %s | wl-copy\n' "$ocr_lang"
+        return 0
+    fi
+
+    local geom text
+    geom="$(slurp 2>/dev/null)" || return 0
+    [[ -n "$geom" ]] || return 0
+    text="$(grim -t ppm -g "$geom" - 2>/dev/null | tesseract stdin stdout -l "$ocr_lang" 2>/dev/null)" || {
+        nuri_notify "Nuri OCR" "OCR failed (lang: $ocr_lang)" "critical"
+        return 1
+    }
+    if [[ -z "${text//[[:space:]]/}" ]]; then
+        nuri_notify "Nuri OCR" "No text detected"
+        return 0
+    fi
+    printf '%s' "${text%"${text##*[![:space:]]}"}" | wl-copy
+    nuri_notify "Nuri OCR" "Copied text to clipboard ($ocr_lang)"
+}
+
+cmd_record() {
+    if ! nuri_has wl-screenrec; then
+        nuri_notify "Nuri Record" "wl-screenrec is not installed (optional AUR package)" "normal"
+        return 127
+    fi
+
+    local rt_dir pid_file pid out_dir out_file
+    rt_dir="$(nuri_runtime_dir)"
+    pid_file="$rt_dir/nuri-screenrec.pid"
+
+    if [[ -r "$pid_file" ]]; then
+        IFS= read -r pid < "$pid_file" || pid=""
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            if [[ "$dry_run" == "1" ]]; then
+                printf '[DRY-RUN] kill -INT %s && rm -f %s\n' "$pid" "$pid_file"
+                return 0
+            fi
+            kill -INT "$pid" 2>/dev/null || true
+            rm -f -- "$pid_file"
+            signal_waybar "$SIG_REC"
+            nuri_notify "Nuri Record" "Recording stopped"
+            return 0
+        fi
+        rm -f -- "$pid_file"
+    fi
+
+    out_dir="${XDG_VIDEOS_DIR:-${HOME:-.}/Videos}/Recordings"
+    out_file="$out_dir/nuri-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] mkdir -p %q && wl-screenrec -f %q &\n' "$out_dir" "$out_file"
+        return 0
+    fi
+
+    mkdir -p -- "$out_dir"
+    wl-screenrec -f "$out_file" >/dev/null 2>&1 &
+    printf '%s\n' "$!" > "$pid_file"
+    signal_waybar "$SIG_REC"
+    nuri_notify "Nuri Record" "Recording started: ${out_file##*/}"
+}
+
+cmd_wallpaper() {
+    local sub="${1:-select}"
+    if ! nuri_has nuri-theme; then
+        nuri_notify "Nuri Theme" "nuri-theme is not installed yet (planned in Phase 3)" "normal"
+        return 0
+    fi
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] nuri-theme %s\n' "$sub"
+        return 0
+    fi
+    exec nuri-theme "$sub"
+}
+
+cmd_power() {
+    if nuri_has wlogout && [[ -r "$NURI_CONFIG_ROOT/wlogout/layout" && -r "$NURI_CONFIG_ROOT/wlogout/style.css" ]]; then
+        if [[ "$dry_run" == "1" ]]; then
+            printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "$nuri_run_bin" wlogout -b 5 -c 14 -r 14)"
+            return 0
+        fi
+        exec "$nuri_run_bin" wlogout -b 5 -c 14 -r 14
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] rofi power fallback -> nuri-power <action>\n'
+        return 0
+    fi
+    nuri_has rofi || { nuri_notify "Nuri Power" "Neither wlogout nor rofi is available" "critical"; return 127; }
+    local pick
+    pick="$(rofi_dmenu "menu" "Power" "lock" "suspend" "logout" "reboot" "poweroff")" || return 0
+    [[ -n "$pick" ]] || return 0
+    exec "$nuri_power_bin" "$pick"
+}
+
+cmd_audio() {
+    if nuri_has wiremix; then
+        launch_terminal wiremix
+    elif nuri_has alsamixer; then
+        launch_terminal alsamixer
+    else
+        nuri_notify "Nuri Audio" "Neither wiremix nor alsamixer is installed" "normal"
+        return 127
+    fi
+}
+
+cmd_hub() {
+    local -a items=(
+        "󰍉  Apps"
+        "󰌌  Keybinds"
+        "󰅍  Clipboard"
+        "󰆴  Clear Clipboard"
+        "󰆟  OCR Region"
+        "󰑋  Toggle Record"
+        "󰸉  Wallpaper"
+        "󰤨  Network"
+        "󰂯  Bluetooth"
+        "󰐥  Power Menu"
+    )
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] nuri-menu hub (%d entries)\n' "${#items[@]}"
+        return 0
+    fi
+    nuri_has rofi || { nuri_notify "Nuri Menu" "rofi is not installed" "critical"; return 127; }
+    local choice
+    choice="$(rofi_dmenu "menu" "Nuri" "${items[@]}")" || return 0
+    case "$choice" in
+        *Apps)            cmd_apps ;;
+        *Keybinds)        cmd_keybinds ;;
+        *Clear\ Clipboard) cmd_clip_clear ;;
+        *Clipboard)        cmd_clip ;;
+        *OCR\ Region)     cmd_ocr ;;
+        *Toggle\ Record)  cmd_record ;;
+        *Wallpaper)       cmd_wallpaper select ;;
+        *Network)         exec nuri-net menu ;;
+        *Bluetooth)       exec nuri-bt menu ;;
+        *Power\ Menu)     cmd_power ;;
+    esac
+}
+
+case "$action" in
+    hub)              cmd_hub ;;
+    apps)             cmd_apps ;;
+    keybinds)         cmd_keybinds ;;
+    clip)             cmd_clip ;;
+    clip-clear)       cmd_clip_clear ;;
+    ocr)              cmd_ocr ;;
+    record)           cmd_record ;;
+    wallpaper)        cmd_wallpaper select ;;
+    wallpaper-random) cmd_wallpaper random ;;
+    net)              exec nuri-net menu ;;
+    bt)               exec nuri-bt menu ;;
+    power)            cmd_power ;;
+    terminal)         launch_terminal ;;
+    fm)
+        if nuri_has yazi; then
+            launch_terminal yazi
+        else
+            nuri_notify "Nuri" "yazi is not installed" "normal"
+            exit 127
+        fi
+        ;;
+    monitor)
+        if nuri_has htop; then
+            launch_terminal htop
+        else
+            launch_terminal top
+        fi
+        ;;
+    audio)            cmd_audio ;;
+    *)
+        nuri_err "Unknown command: $action"
+        usage >&2
+        exit 2
+        ;;
+esac

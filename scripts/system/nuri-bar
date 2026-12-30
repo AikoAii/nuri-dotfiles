@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+readonly SIG_DND=4
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-bar [--dry-run] <battery|dnd [status|toggle|panel|dismiss]|record|polkit|restart>
+
+Lightweight Waybar JSON and session helper for Nuri.
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run) dry_run=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) break ;;
+    esac
+done
+
+action="${1:-}"
+[[ -n "$action" ]] || { usage >&2; exit 2; }
+shift
+
+nuri_resolve_context || true
+nuri_extend_path
+
+emit_json() {
+    printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' \
+        "$(nuri_json_escape "$1")" \
+        "$(nuri_json_escape "$2")" \
+        "$(nuri_json_escape "$3")"
+}
+
+signal_waybar() {
+    local sig="$1"
+    [[ "$dry_run" == "1" ]] && return 0
+    nuri_has pkill && pkill "-RTMIN+${sig}" -x waybar >/dev/null 2>&1 || true
+}
+
+cmd_battery() {
+    local ps_dir="${NURI_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+    local -a bats=()
+    local c
+    for c in "$ps_dir"/BAT*; do
+        if [[ -d "$c" && -r "$c/capacity" && -r "$c/status" ]]; then
+            bats+=("$c")
+        fi
+    done
+
+    if (( ${#bats[@]} == 0 )); then
+        emit_json "" "desktop" "No battery detected"
+        return 0
+    fi
+
+    local bat cap st sum=0 count=0 status=""
+    for bat in "${bats[@]}"; do
+        IFS= read -r cap < "$bat/capacity" || continue
+        [[ "$cap" =~ ^[0-9]+$ ]] || continue
+        cap=$((10#$cap))
+        (( cap > 100 )) && cap=100
+        IFS= read -r st < "$bat/status" || st="Unknown"
+        sum=$((sum + cap))
+        count=$((count + 1))
+        if [[ "$st" == "Charging" ]]; then
+            status="Charging"
+        elif [[ "$st" == "Discharging" && "$status" != "Charging" ]]; then
+            status="Discharging"
+        elif [[ -z "$status" ]]; then
+            status="$st"
+        fi
+    done
+
+    if (( count == 0 )); then
+        emit_json "󱟩 N/A" "unknown" "Battery data unavailable"
+        return 0
+    fi
+
+    local pct=$((sum / count)) icon class
+    if   [[ "$status" == "Charging" ]]; then icon="󰂄"; class="charging"
+    elif (( pct >= 90 )); then icon="󰁹"; class="normal"
+    elif (( pct >= 60 )); then icon="󰂀"; class="normal"
+    elif (( pct >= 30 )); then icon="󰁾"; class="normal"
+    elif (( pct > 10 ));  then icon="󰁻"; class="warning"
+    else icon="󰂎"; class="critical"
+    fi
+
+    emit_json "$icon ${pct}%" "$class" "Battery: ${pct}% (${status})"
+}
+
+cmd_dnd() {
+    local sub="${1:-status}"
+    if ! nuri_has makoctl; then
+        if [[ "$sub" == "status" ]]; then
+            emit_json "󰂚" "unknown" "DND: makoctl not installed"
+            return 0
+        fi
+        nuri_notify "Nuri Notifications" "makoctl is not installed" "normal"
+        return 127
+    fi
+
+    case "$sub" in
+        status)
+            if [[ "$dry_run" == "1" ]]; then
+                emit_json "󰂚" "disabled" "Do Not Disturb (dry-run)"
+                return 0
+            fi
+            local modes
+            if ! modes="$(makoctl mode 2>/dev/null)"; then
+                emit_json "󰂚" "unknown" "DND: mako daemon not running"
+                return 0
+            fi
+            if grep -qx 'dnd' <<< "$modes"; then
+                emit_json "󰂛" "enabled" "Do Not Disturb: Enabled"
+            else
+                emit_json "󰂚" "disabled" "Do Not Disturb: Disabled"
+            fi
+            ;;
+        toggle)
+            if [[ "$dry_run" == "1" ]]; then
+                printf '[DRY-RUN] makoctl mode -t dnd\n'
+                return 0
+            fi
+            makoctl mode -t dnd >/dev/null 2>&1 || return 1
+            signal_waybar "$SIG_DND"
+            ;;
+        panel)
+            if [[ "$dry_run" == "1" ]]; then
+                printf '[DRY-RUN] makoctl restore\n'
+                return 0
+            fi
+            makoctl restore >/dev/null 2>&1 || true
+            ;;
+        dismiss)
+            if [[ "$dry_run" == "1" ]]; then
+                printf '[DRY-RUN] makoctl dismiss -a\n'
+                return 0
+            fi
+            makoctl dismiss -a >/dev/null 2>&1 || true
+            ;;
+        *)
+            nuri_err "Unknown dnd action: $sub"
+            return 2
+            ;;
+    esac
+}
+
+cmd_record() {
+    local rt_dir pid_file pid
+    rt_dir="$(nuri_runtime_dir 2>/dev/null || true)"
+    pid_file="${rt_dir:+$rt_dir/nuri-screenrec.pid}"
+    if [[ -n "$pid_file" && -r "$pid_file" ]]; then
+        IFS= read -r pid < "$pid_file" || pid=""
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            emit_json "󰑋 REC" "recording" "Screen recording active (click to stop)"
+            return 0
+        fi
+    fi
+    emit_json "" "idle" ""
+}
+
+cmd_polkit() {
+    local agent="/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
+    if [[ ! -x "$agent" ]]; then
+        nuri_log "polkit-gnome agent not found; skipping"
+        return 0
+    fi
+    if nuri_has pgrep && pgrep -f 'polkit-gnome-authentication-agent-1' >/dev/null 2>&1; then
+        nuri_log "polkit-gnome agent already running"
+        return 0
+    fi
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] %s\n' "$agent"
+        return 0
+    fi
+    exec "$agent"
+}
+
+cmd_restart() {
+    local runner="$_script_dir/../session/nuri-run"
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] pkill -x waybar || true; %s waybar &\n' "$runner"
+        return 0
+    fi
+    nuri_has pkill && pkill -x waybar >/dev/null 2>&1 || true
+    sleep 0.15
+    "$runner" waybar >/dev/null 2>&1 &
+}
+
+case "$action" in
+    battery) cmd_battery ;;
+    dnd)     cmd_dnd "${1:-status}" ;;
+    record)  cmd_record ;;
+    polkit)  cmd_polkit ;;
+    restart) cmd_restart ;;
+    *)
+        nuri_err "Unknown action: $action"
+        usage >&2
+        exit 2
+        ;;
+esac
