@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+readonly TARGET_MIB=1024
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-mem [--json]
+
+Read-only PSS memory audit for Nuri desktop components from /proc/<pid>/smaps_rollup.
+Safe to run outside a Niri session and without root privileges.
+EOF
+}
+
+json_mode=0
+while (( $# > 0 )); do
+    case "$1" in
+        --json)    json_mode=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Desktop component process names to inspect (matched against /proc/<pid>/comm).
+components=(
+    niri
+    waybar
+    mako
+    awww-daemon
+    swayidle
+    swaylock
+    wl-paste
+    cliphist
+    polkit-gnome-authentication-agent-1
+    xdg-desktop-portal
+    xdg-desktop-portal-gtk
+    xdg-desktop-portal-gnome
+    gnome-keyring-daemon
+    pipewire
+    pipewire-pulse
+    wireplumber
+    foot
+    rofi
+    wlogout
+)
+
+declare -A comp_pss_kib=()
+declare -A comp_count=()
+declare -A comp_skipped=()
+
+read_mem_available_kib() {
+    local line val=""
+    [[ -r /proc/meminfo ]] || { printf '0\n'; return 0; }
+    while IFS= read -r line; do
+        if [[ "$line" == MemAvailable:* ]]; then
+            val="$(awk '{ print $2 }' <<< "$line")"
+            break
+        fi
+    done < /proc/meminfo
+    [[ "$val" =~ ^[0-9]+$ ]] && printf '%s\n' "$val" || printf '0\n'
+}
+
+total_pss_kib=0
+total_skipped=0
+
+# Scan /proc/<pid>/comm safely (handles disappearing PIDs and permission errors).
+for proc_dir in /proc/[0-9]*; do
+    [[ -r "$proc_dir/comm" ]] || continue
+    comm=""
+    IFS= read -r comm < "$proc_dir/comm" 2>/dev/null || continue
+
+    matched=""
+    for target in "${components[@]}"; do
+        if [[ "$comm" == "$target" ]]; then
+            matched="$target"
+            break
+        elif [[ "$target" == "polkit-gnome-authentication-agent-1" && "$comm" == polkit-gnome* ]]; then
+            matched="polkit-gnome"
+            break
+        fi
+    done
+    [[ -n "$matched" ]] || continue
+
+    comp_count["$matched"]=$(( ${comp_count["$matched"]:-0} + 1 ))
+
+    rollup="$proc_dir/smaps_rollup"
+    if [[ ! -r "$rollup" ]]; then
+        comp_skipped["$matched"]=$(( ${comp_skipped["$matched"]:-0} + 1 ))
+        total_skipped=$((total_skipped + 1))
+        continue
+    fi
+
+    pss_kib=""
+    while IFS= read -r line; do
+        if [[ "$line" == Pss:* ]]; then
+            pss_kib="$(awk '{ print $2 }' <<< "$line")"
+            break
+        fi
+    done < "$rollup" 2>/dev/null || true
+
+    if [[ "$pss_kib" =~ ^[0-9]+$ ]]; then
+        comp_pss_kib["$matched"]=$(( ${comp_pss_kib["$matched"]:-0} + pss_kib ))
+        total_pss_kib=$((total_pss_kib + pss_kib))
+    else
+        comp_skipped["$matched"]=$(( ${comp_skipped["$matched"]:-0} + 1 ))
+        total_skipped=$((total_skipped + 1))
+    fi
+done
+
+mem_avail_kib="$(read_mem_available_kib)"
+
+kib_to_mib_str() {
+    local kib="$1"
+    awk -v k="$kib" 'BEGIN { printf "%.1f", k / 1024.0 }'
+}
+
+total_mib="$(kib_to_mib_str "$total_pss_kib")"
+avail_mib="$(kib_to_mib_str "$mem_avail_kib")"
+target_status="within_target"
+if (( total_pss_kib >= TARGET_MIB * 1024 )); then
+    target_status="over_target"
+fi
+
+# Collect sorted active component names.
+mapfile -t active_names < <(
+    for k in "${!comp_count[@]}"; do
+        printf '%s\n' "$k"
+    done | sort
+)
+
+if (( json_mode == 1 )); then
+    printf '{\n'
+    printf '  "total_pss_kib": %d,\n' "$total_pss_kib"
+    printf '  "total_pss_mib": %s,\n' "$total_mib"
+    printf '  "target_mib": %d,\n' "$TARGET_MIB"
+    printf '  "target_status": "%s",\n' "$(nuri_json_escape "$target_status")"
+    printf '  "mem_available_kib": %d,\n' "$mem_avail_kib"
+    printf '  "mem_available_mib": %s,\n' "$avail_mib"
+    printf '  "unreadable_processes": %d,\n' "$total_skipped"
+    printf '  "components": ['
+    for i in "${!active_names[@]}"; do
+        name="${active_names[$i]}"
+        pk="${comp_pss_kib[$name]:-0}"
+        cnt="${comp_count[$name]:-0}"
+        sk="${comp_skipped[$name]:-0}"
+        pm="$(kib_to_mib_str "$pk")"
+        (( i > 0 )) && printf ','
+        printf '{"name":"%s","count":%d,"pss_kib":%d,"pss_mib":%s,"unreadable":%d}' \
+            "$(nuri_json_escape "$name")" "$cnt" "$pk" "$pm" "$sk"
+    done
+    printf ']\n}\n'
+    exit 0
+fi
+
+printf 'Nuri Desktop Memory Audit (PSS via /proc/<pid>/smaps_rollup)\n'
+printf '%-30s %6s %12s %10s\n' 'COMPONENT' 'PROCS' 'PSS (MiB)' 'SKIPPED'
+printf '%-30s %6s %12s %10s\n' '------------------------------' '------' '------------' '----------'
+
+if (( ${#active_names[@]} == 0 )); then
+    printf '(no tracked Nuri/desktop processes currently running)\n'
+else
+    for name in "${active_names[@]}"; do
+        printf '%-30s %6d %12s %10d\n' \
+            "$name" \
+            "${comp_count[$name]:-0}" \
+            "$(kib_to_mib_str "${comp_pss_kib[$name]:-0}")" \
+            "${comp_skipped[$name]:-0}"
+    done
+fi
+
+printf '%-30s %6s %12s %10s\n' '------------------------------' '------' '------------' '----------'
+printf '%-30s %6s %12s %10d\n' 'TOTAL (tracked PSS)' '' "$total_mib" "$total_skipped"
+printf 'Target idle threshold : < %d MiB (%s)\n' "$TARGET_MIB" "$target_status"
+printf 'System MemAvailable   : %s MiB\n' "$avail_mib"

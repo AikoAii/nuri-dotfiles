@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-doctor [--json] [--repo <path>] [--strict]
+
+Strictly read-only health audit for Nuri dotfiles and the host environment.
+- Zero mutations, zero sudo/doas, zero systemctl, zero raw sysfs writes.
+- Exit code 0 unless a FAIL check occurs (WARN/INFO do not fail).
+
+Options:
+  --json         Emit machine-readable JSON report
+  --repo <path>  Override Nuri repository path to audit
+  --strict       Also exit non-zero on FAIL (default behavior)
+  -h, --help     Show this help
+EOF
+}
+
+json_mode=0
+repo_override=""
+
+while (( $# > 0 )); do
+    case "$1" in
+        --json)
+            json_mode=1
+            shift
+            ;;
+        --repo)
+            (( $# >= 2 )) || { nuri_err "--repo requires a path"; exit 2; }
+            repo_override="$2"
+            shift 2
+            ;;
+        --repo=*)
+            repo_override="${1#*=}"
+            shift
+            ;;
+        --strict)
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+nuri_init_xdg
+if [[ -n "$repo_override" ]]; then
+    NURI_REPO_ROOT="$(cd -P -- "$repo_override" 2>/dev/null && pwd -P)" || {
+        nuri_err "Invalid --repo path: $repo_override"
+        exit 2
+    }
+fi
+
+declare -a CHECK_LEVELS=()
+declare -a CHECK_AREAS=()
+declare -a CHECK_MSGS=()
+fail_count=0
+warn_count=0
+ok_count=0
+info_count=0
+
+record() {
+    local level="$1" area="$2" msg="$3"
+    CHECK_LEVELS+=("$level")
+    CHECK_AREAS+=("$area")
+    CHECK_MSGS+=("$msg")
+    case "$level" in
+        OK)   ok_count=$((ok_count + 1)) ;;
+        INFO) info_count=$((info_count + 1)) ;;
+        WARN) warn_count=$((warn_count + 1)) ;;
+        FAIL) fail_count=$((fail_count + 1)) ;;
+    esac
+}
+
+# 1. Core & optional/AUR binaries
+check_binaries() {
+    local -a core_bins=(niri waybar mako rofi swaylock swayidle wlogout wl-copy cliphist brightnessctl wpctl playerctl)
+    local -a missing_core=()
+    local b
+    for b in "${core_bins[@]}"; do
+        nuri_has "$b" || missing_core+=("$b")
+    done
+    if (( ${#missing_core[@]} == 0 )); then
+        record OK "binaries.core" "All core desktop binaries found"
+    else
+        record WARN "binaries.core" "Missing core binaries: ${missing_core[*]}"
+    fi
+
+    local -a opt_bins=(wallust wiremix zzz tesseract wl-screenrec connmanctl nmcli doas sudo jq shellcheck)
+    local -a present_opt=() missing_opt=()
+    for b in "${opt_bins[@]}"; do
+        if nuri_has "$b"; then
+            present_opt+=("$b")
+        else
+            missing_opt+=("$b")
+        fi
+    done
+    record INFO "binaries.optional" "Present: ${present_opt[*]:-none} | Absent: ${missing_opt[*]:-none}"
+
+    if nuri_has wallust; then
+        record WARN "wallust" "wallust detected: verify config/wallust/wallust.toml (check_contrast, palette, {{colorN | strip}}, wallust run -s -q -C)"
+    else
+        record INFO "wallust" "wallust absent: static fallback active (Nuri Pastel)"
+    fi
+}
+
+# 2. Config validation (read-only using temp dir for staging)
+check_repo_configs() {
+    local cfg_root="$NURI_REPO_ROOT/config"
+    if [[ ! -d "$cfg_root" ]]; then
+        record FAIL "config.repo" "Missing config directory: $cfg_root"
+        return 0
+    fi
+
+    if nuri_has niri; then
+        local tmp_dir=""
+        tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nuri-doctor.XXXXXX")"
+        local val_rc=0 val_out=""
+        if env NURI_CONFIG_ROOT="$cfg_root" NURI_CACHE_DIR="$tmp_dir/cache" NURI_THEME_DIR="$tmp_dir/cache/theme" \
+            NURI_STATE_DIR="$tmp_dir/state" NURI_REPO_ROOT="$NURI_REPO_ROOT" \
+            bash -c 'source "$1"; cfg="$(nuri_stage_niri)"; niri validate -c "$cfg"' _ "$NURI_REPO_ROOT/scripts/lib/common.sh" \
+            >"$tmp_dir/out" 2>&1; then
+            val_out="$(cat "$tmp_dir/out")"
+            if grep -q 'WARN' <<< "$val_out"; then
+                record WARN "config.niri" "niri validate passed with warnings"
+            else
+                record OK "config.niri" "niri validate passed cleanly (0 errors, 0 warnings)"
+            fi
+        else
+            val_rc=$?
+            record FAIL "config.niri" "niri validate failed (rc=$val_rc)"
+        fi
+        rm -rf -- "$tmp_dir"
+    else
+        record WARN "config.niri" "niri binary not available; skipped niri validate"
+    fi
+
+    if nuri_has jq; then
+        if sed -E 's|^[[:space:]]*//.*$||' "$cfg_root/waybar/config.jsonc" 2>/dev/null | jq -e . >/dev/null 2>&1; then
+            record OK "config.waybar" "waybar/config.jsonc parsed as valid JSON"
+        else
+            record FAIL "config.waybar" "waybar/config.jsonc JSON validation failed"
+        fi
+        if jq -s -e 'length > 0' "$cfg_root/wlogout/layout" >/dev/null 2>&1; then
+            record OK "config.wlogout" "wlogout/layout parsed as valid JSON entries"
+        else
+            record FAIL "config.wlogout" "wlogout/layout validation failed"
+        fi
+    else
+        record WARN "config.json" "jq not installed; skipped JSON syntax checks"
+    fi
+
+    if [[ -r "$cfg_root/swaylock/config" ]]; then
+        if grep -qE 'effect-blur|--clock|fade-in|grace=' "$cfg_root/swaylock/config"; then
+            record WARN "config.swaylock" "swaylock/config contains non-standard swaylock-effects flags"
+        else
+            record OK "config.swaylock" "swaylock/config uses standard flags only"
+        fi
+    fi
+
+    if [[ -r "$cfg_root/foot/foot.ini" ]]; then
+        if grep -q '^include=' "$cfg_root/foot/foot.ini"; then
+            record OK "config.foot" "foot.ini uses relative include (resolved via runtime staging)"
+        else
+            record INFO "config.foot" "foot.ini has no include directive"
+        fi
+    fi
+
+    local dark_dir="$NURI_REPO_ROOT/themes/nuri-pastel/palettes/dark"
+    local light_dir="$NURI_REPO_ROOT/themes/nuri-pastel/palettes/light"
+    local tpl_dir="$cfg_root/wallust/templates"
+    if [[ -d "$dark_dir" && -d "$light_dir" && -d "$tpl_dir" ]]; then
+        local dl ll tl
+        dl="$(find "$dark_dir" -maxdepth 1 -type f -printf '%f\n' | sort)"
+        ll="$(find "$light_dir" -maxdepth 1 -type f -printf '%f\n' | sort)"
+        tl="$(find "$tpl_dir" -maxdepth 1 -type f -printf '%f\n' | sort)"
+        if [[ "$dl" == "$ll" && "$dl" == "$tl" ]]; then
+            record OK "theme.parity" "dark, light, and wallust templates match 1:1"
+        else
+            record FAIL "theme.parity" "Mismatch between dark/, light/, and wallust/templates/"
+        fi
+    else
+        record FAIL "theme.parity" "Missing palette or template directories"
+    fi
+}
+
+# 3. PipeWire & WirePlumber process ownership (never assume dinit user service)
+check_audio_ownership() {
+    local proc_name
+    for proc_name in pipewire wireplumber; do
+        local pids="" count=0 owners=""
+        if nuri_has pgrep; then
+            pids="$(pgrep -x "$proc_name" 2>/dev/null || true)"
+        fi
+        if [[ -z "$pids" ]]; then
+            record INFO "audio.$proc_name" "No active $proc_name process (do not assume dinit user service is active)"
+            continue
+        fi
+        count="$(awk 'NF{c++} END{print c+0}' <<< "$pids")"
+        owners="$(ps -o user= -p "$(tr '\n' ',' <<< "$pids" | sed 's/,$//')" 2>/dev/null | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//' || echo "unknown")"
+        if (( count > 1 )); then
+            record WARN "audio.$proc_name" "Multiple $proc_name instances detected (count=$count, owners=$owners)"
+        else
+            record OK "audio.$proc_name" "Single $proc_name instance running (owner=${owners:-unknown})"
+        fi
+    done
+}
+
+# 4. Power daemon conflict: tlp vs power-profiles-daemon (and auto-cpufreq)
+check_power_conflicts() {
+    local dinit_dir="${NURI_DOCTOR_DINIT_DIR:-/etc/dinit.d/boot.d}"
+    local has_tlp=0 has_ppd=0 has_acp=0
+    local -a tlp_src=() ppd_src=() acp_src=()
+
+    if nuri_has tlp; then has_tlp=1; tlp_src+=(bin); fi
+    if [[ -e "$dinit_dir/tlp" || -L "$dinit_dir/tlp" ]]; then has_tlp=1; tlp_src+=(dinit); fi
+
+    if nuri_has powerprofilesctl || (nuri_has pgrep && pgrep -x power-profiles-daemon >/dev/null 2>&1); then
+        has_ppd=1; ppd_src+=(bin/proc)
+    fi
+    if [[ -e "$dinit_dir/power-profiles-daemon" || -L "$dinit_dir/power-profiles-daemon" ]]; then
+        has_ppd=1; ppd_src+=(dinit)
+    fi
+
+    if nuri_has auto-cpufreq || (nuri_has pgrep && pgrep -f 'auto-cpufreq' >/dev/null 2>&1); then
+        has_acp=1; acp_src+=(bin/proc)
+    fi
+    if [[ -e "$dinit_dir/auto-cpufreq" || -L "$dinit_dir/auto-cpufreq" ]]; then
+        has_acp=1; acp_src+=(dinit)
+    fi
+
+    if (( has_tlp == 1 && has_ppd == 1 )); then
+        record WARN "power.conflict" "Both tlp (${tlp_src[*]}) and power-profiles-daemon (${ppd_src[*]}) detected; avoid enabling both simultaneously"
+    elif (( has_tlp == 1 && has_acp == 1 )); then
+        record WARN "power.conflict" "Both tlp (${tlp_src[*]}) and auto-cpufreq (${acp_src[*]}) detected"
+    elif (( has_tlp == 1 )); then
+        record OK "power.daemon" "tlp detected (${tlp_src[*]}); no conflicting power daemon found"
+    elif (( has_ppd == 1 )); then
+        record INFO "power.daemon" "power-profiles-daemon detected (${ppd_src[*]}); tlp not present"
+    else
+        record INFO "power.daemon" "No power management daemon (tlp/power-profiles-daemon) detected"
+    fi
+}
+
+# 5. Session stack, network stack, and GPU vendor detection (read-only)
+check_session_and_gpu() {
+    local -a sess=()
+    nuri_has loginctl && sess+=(elogind)
+    nuri_has turnstiled && sess+=(turnstile)
+    nuri_has seatd && sess+=(seatd)
+    record INFO "session.stack" "Detected session components: ${sess[*]:-none}"
+
+    local -a net=()
+    nuri_has connmanctl && net+=(connman)
+    nuri_has nmcli && net+=(NetworkManager)
+    record INFO "network.stack" "Detected network tools: ${net[*]:-none}"
+
+    local drm_dir="${NURI_DOCTOR_DRM_DIR:-/sys/class/drm}"
+    local -a vendors=()
+    local has_nvidia=0 vfile vid
+    if [[ -d "$drm_dir" ]]; then
+        for vfile in "$drm_dir"/card*/device/vendor; do
+            [[ -r "$vfile" ]] || continue
+            IFS= read -r vid < "$vfile" || continue
+            case "$vid" in
+                0x1002) vendors+=(AMD) ;;
+                0x8086) vendors+=(Intel) ;;
+                0x10de) vendors+=(Nvidia); has_nvidia=1 ;;
+                *)      vendors+=("$vid") ;;
+            esac
+        done
+    fi
+    if (( ${#vendors[@]} == 0 )); then
+        record INFO "gpu" "No DRM GPU vendor detected in $drm_dir"
+    else
+        local uniq_vendors
+        uniq_vendors="$(printf '%s\n' "${vendors[@]}" | sort -u | tr '\n' ',' | sed 's/,$//')"
+        record INFO "gpu" "Detected GPU vendor(s): $uniq_vendors"
+        if (( has_nvidia == 1 )); then
+            record INFO "gpu.nvidia" "Nvidia GPU detected: configure optional env vars in local.kdl (see config/niri/local.kdl.example), not globally"
+        fi
+    fi
+}
+
+# 6. Coexistence check for existing ~/.config/niri and ~/.config/nuri
+check_coexistence() {
+    local target name tgt
+    for name in niri nuri; do
+        target="$NURI_XDG_CONFIG_HOME/$name"
+        if [[ -L "$target" ]]; then
+            tgt="$(readlink -f -- "$target" 2>/dev/null || readlink -- "$target" 2>/dev/null || echo unknown)"
+            if [[ "$tgt" == "$NURI_REPO_ROOT"* ]]; then
+                record OK "coexist.$name" "$target is symlinked to Nuri repo ($tgt)"
+            else
+                record WARN "coexist.$name" "$target is an external symlink -> $tgt"
+            fi
+        elif [[ -e "$target" ]]; then
+            record WARN "coexist.$name" "$target already exists (external/non-Nuri managed)"
+        else
+            record INFO "coexist.$name" "$target does not exist"
+        fi
+    done
+}
+
+check_binaries
+check_repo_configs
+check_audio_ownership
+check_power_conflicts
+check_session_and_gpu
+check_coexistence
+
+if (( json_mode == 1 )); then
+    printf '{\n'
+    printf '  "repo_root": "%s",\n' "$(nuri_json_escape "$NURI_REPO_ROOT")"
+    printf '  "summary": {"ok":%d,"info":%d,"warn":%d,"fail":%d},\n' "$ok_count" "$info_count" "$warn_count" "$fail_count"
+    printf '  "checks": ['
+    for i in "${!CHECK_LEVELS[@]}"; do
+        (( i > 0 )) && printf ','
+        printf '{"level":"%s","area":"%s","message":"%s"}' \
+            "$(nuri_json_escape "${CHECK_LEVELS[$i]}")" \
+            "$(nuri_json_escape "${CHECK_AREAS[$i]}")" \
+            "$(nuri_json_escape "${CHECK_MSGS[$i]}")"
+    done
+    printf ']\n}\n'
+else
+    printf 'Nuri Doctor Report (read-only)\n'
+    printf 'Repo: %s\n\n' "$NURI_REPO_ROOT"
+    for i in "${!CHECK_LEVELS[@]}"; do
+        printf '[%-4s] %-18s %s\n' "${CHECK_LEVELS[$i]}" "${CHECK_AREAS[$i]}" "${CHECK_MSGS[$i]}"
+    done
+    printf '\nSummary: %d ok, %d info, %d warn, %d fail\n' "$ok_count" "$info_count" "$warn_count" "$fail_count"
+fi
+
+if (( fail_count > 0 )); then
+    exit 1
+fi
+exit 0
