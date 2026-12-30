@@ -1,0 +1,65 @@
+/* Nuri — Rofi application launcher theme */
+@import "colors.rasi"
+
+* {
+    background-color: transparent;
+    text-color:       @nuri-fg;
+}
+
+window {
+    width:            520px;
+    background-color: @nuri-bg;
+    border:           2px;
+    border-color:     @nuri-accent;
+    border-radius:    14px;
+    padding:          14px;
+}
+
+mainbox {
+    spacing: 10px;
+}
+
+inputbar {
+    background-color: @nuri-surface;
+    border:           1px;
+    border-color:     @nuri-border;
+    border-radius:    10px;
+    padding:          10px 12px;
+    spacing:          10px;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    text-color: @nuri-accent;
+}
+
+entry {
+    placeholder:       "Search apps…";
+    placeholder-color: @nuri-fg-muted;
+}
+
+listview {
+    lines:     8;
+    columns:   1;
+    spacing:   4px;
+    scrollbar: false;
+}
+
+element {
+    padding:       8px 10px;
+    border-radius: 10px;
+    spacing:       10px;
+}
+
+element selected.normal {
+    background-color: @nuri-surface2;
+    text-color:       @nuri-accent;
+}
+
+element-icon {
+    size: 22px;
+}
+
+element-text {
+    vertical-align: 0.5;
+}

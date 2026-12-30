@@ -1,0 +1,30 @@
+{
+    "label": "lock",
+    "action": "nuri-power lock",
+    "text": "Lock  [L]",
+    "keybind": "l"
+}
+{
+    "label": "logout",
+    "action": "nuri-power logout",
+    "text": "Logout  [E]",
+    "keybind": "e"
+}
+{
+    "label": "suspend",
+    "action": "nuri-power suspend",
+    "text": "Suspend  [U]",
+    "keybind": "u"
+}
+{
+    "label": "reboot",
+    "action": "nuri-power reboot",
+    "text": "Reboot  [R]",
+    "keybind": "r"
+}
+{
+    "label": "shutdown",
+    "action": "nuri-power poweroff",
+    "text": "Shutdown  [S]",
+    "keybind": "s"
+}

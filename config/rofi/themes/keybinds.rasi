@@ -1,0 +1,52 @@
+/* Nuri — Rofi keybinds cheatsheet theme */
+@import "colors.rasi"
+
+* {
+    background-color: transparent;
+    text-color:       @nuri-fg;
+    font:             "JetBrainsMono Nerd Font 9.5";
+}
+
+window {
+    width:            760px;
+    background-color: @nuri-bg;
+    border:           2px;
+    border-color:     @nuri-accent;
+    border-radius:    14px;
+    padding:          14px;
+}
+
+mainbox {
+    spacing: 8px;
+}
+
+inputbar {
+    background-color: @nuri-surface;
+    border:           1px;
+    border-color:     @nuri-border;
+    border-radius:    10px;
+    padding:          8px 12px;
+    spacing:          8px;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    text-color: @nuri-accent;
+}
+
+listview {
+    lines:     14;
+    columns:   1;
+    spacing:   3px;
+    scrollbar: false;
+}
+
+element {
+    padding:       6px 10px;
+    border-radius: 8px;
+}
+
+element selected.normal {
+    background-color: @nuri-surface2;
+    text-color:       @nuri-accent;
+}

@@ -1,0 +1,42 @@
+/* Nuri — wlogout stylesheet (colors.css is symlinked by nuri-run at runtime) */
+@import "colors.css";
+
+* {
+    background-image: none;
+    box-shadow: none;
+    font-family: "IBM Plex Sans", "JetBrainsMono Nerd Font", sans-serif;
+}
+
+window {
+    background-color: @nuri_bg;
+}
+
+button {
+    color: @nuri_fg;
+    background-color: @nuri_surface;
+    border: 2px solid @nuri_border;
+    border-radius: 16px;
+    margin: 12px;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+button:focus,
+button:active,
+button:hover {
+    background-color: @nuri_surface2;
+    border-color: @nuri_accent;
+    color: @nuri_accent;
+    outline-style: none;
+}
+
+#shutdown:hover,
+#reboot:hover {
+    border-color: @nuri_coral;
+    color: @nuri_coral;
+}
+
+#suspend:hover {
+    border-color: @nuri_yellow;
+    color: @nuri_yellow;
+}

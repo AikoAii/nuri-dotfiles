@@ -1,0 +1,241 @@
+{
+  // Nuri — Waybar configuration (Waybar v0.16.0, Niri-native, low-polling)
+  "layer": "top",
+  "position": "top",
+  "height": 34,
+  "margin-top": 6,
+  "margin-left": 10,
+  "margin-right": 10,
+  "spacing": 6,
+  "exclusive": true,
+  "reload_style_on_change": true,
+
+  "modules-left": [
+    "custom/launcher",
+    "niri/workspaces",
+    "niri/window"
+  ],
+  "modules-center": [
+    "group/system-info"
+  ],
+  "modules-right": [
+    "group/levels",
+    "niri/language",
+    "idle_inhibitor",
+    "clock",
+    "group/control",
+    "tray"
+  ],
+
+  "group/system-info": {
+    "orientation": "horizontal",
+    "drawer": {
+      "transition-duration": 220,
+      "children-class": "sys-child",
+      "transition-left-to-right": true
+    },
+    "modules": [
+      "cpu",
+      "memory",
+      "temperature"
+    ]
+  },
+
+  "group/levels": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/brightness",
+      "custom/battery",
+      "custom/volume",
+      "custom/microphone"
+    ]
+  },
+
+  "group/control": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/record",
+      "custom/dnd",
+      "custom/bluetooth",
+      "custom/network",
+      "custom/power"
+    ]
+  },
+
+  "custom/launcher": {
+    "format": "",
+    "on-click": "nuri-menu apps",
+    "on-click-right": "nuri-menu hub",
+    "tooltip": true,
+    "tooltip-format": "Launcher (right-click: Quick Menu)"
+  },
+
+  "niri/workspaces": {
+    "format": "{icon}",
+    "format-icons": {
+      "active": "●",
+      "default": "○"
+    },
+    "on-click": "activate"
+  },
+
+  "niri/window": {
+    "format": "{title}",
+    "max-length": 38,
+    "rewrite": {
+      "": ""
+    },
+    "separate-outputs": true
+  },
+
+  "cpu": {
+    "interval": 10,
+    "format": "󰻠 {usage}%",
+    "on-click": "nuri-menu monitor",
+    "tooltip": true
+  },
+
+  "memory": {
+    "interval": 15,
+    "format": "󰍛 {percentage}%",
+    "on-click": "nuri-menu monitor",
+    "tooltip-format": "RAM: {used:0.1f}G / {total:0.1f}G"
+  },
+
+  "temperature": {
+    "interval": 10,
+    "critical-threshold": 82,
+    "format": "󰔏 {temperatureC}°C",
+    "format-critical": "󰸁 {temperatureC}°C",
+    "tooltip": true
+  },
+
+  "custom/brightness": {
+    "format": "{}",
+    "exec": "nuri-level bri",
+    "return-type": "json",
+    "interval": 30,
+    "signal": 1,
+    "on-scroll-up": "nuri-level bri-up",
+    "on-scroll-down": "nuri-level bri-down",
+    "tooltip": true
+  },
+
+  "custom/battery": {
+    "format": "{}",
+    "exec": "nuri-bar battery",
+    "return-type": "json",
+    "interval": 15,
+    "tooltip": true
+  },
+
+  "custom/volume": {
+    "format": "{}",
+    "exec": "nuri-level vol",
+    "return-type": "json",
+    "interval": 15,
+    "signal": 2,
+    "on-click": "nuri-level vol-mute",
+    "on-click-right": "nuri-menu audio",
+    "on-scroll-up": "nuri-level vol-up",
+    "on-scroll-down": "nuri-level vol-down",
+    "tooltip": true
+  },
+
+  "custom/microphone": {
+    "format": "{}",
+    "exec": "nuri-level mic",
+    "return-type": "json",
+    "interval": 15,
+    "signal": 3,
+    "on-click": "nuri-level mic-mute",
+    "on-scroll-up": "nuri-level mic-up",
+    "on-scroll-down": "nuri-level mic-down",
+    "tooltip": true
+  },
+
+  "niri/language": {
+    "format": "{short}",
+    "tooltip-format": "Keyboard: {long}"
+  },
+
+  "idle_inhibitor": {
+    "format": "{icon}",
+    "format-icons": {
+      "activated": "",
+      "deactivated": "󰒲"
+    },
+    "tooltip-format-activated": "Idle Inhibitor: Active",
+    "tooltip-format-deactivated": "Idle Inhibitor: Inactive"
+  },
+
+  "clock": {
+    "interval": 30,
+    "format": "{:%H:%M}",
+    "format-alt": "{:%a · %d %b · %H:%M}",
+    "tooltip-format": "{:%A, %d %B %Y}\n\n<tt>{calendar}</tt>",
+    "calendar": {
+      "mode": "month",
+      "on-scroll": 1
+    },
+    "actions": {
+      "on-click-right": "mode",
+      "on-scroll-up": "shift_up",
+      "on-scroll-down": "shift_down"
+    }
+  },
+
+  "custom/record": {
+    "format": "{}",
+    "exec": "nuri-bar record",
+    "return-type": "json",
+    "interval": 15,
+    "signal": 5,
+    "hide-empty-text": true,
+    "on-click": "nuri-menu record",
+    "tooltip": true
+  },
+
+  "custom/dnd": {
+    "format": "{}",
+    "exec": "nuri-bar dnd",
+    "return-type": "json",
+    "interval": 30,
+    "signal": 4,
+    "on-click": "nuri-bar dnd toggle",
+    "on-click-right": "nuri-bar dnd panel",
+    "tooltip": true
+  },
+
+  "custom/bluetooth": {
+    "format": "{}",
+    "exec": "nuri-bt status",
+    "return-type": "json",
+    "interval": 20,
+    "signal": 6,
+    "on-click": "nuri-bt menu",
+    "tooltip": true
+  },
+
+  "custom/network": {
+    "format": "{}",
+    "exec": "nuri-net status",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 7,
+    "on-click": "nuri-net menu",
+    "tooltip": true
+  },
+
+  "custom/power": {
+    "format": "",
+    "on-click": "nuri-menu power",
+    "tooltip": true,
+    "tooltip-format": "Power Menu"
+  },
+
+  "tray": {
+    "icon-size": 14,
+    "spacing": 8
+  }
+}

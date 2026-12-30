@@ -1,0 +1,126 @@
+/* Nuri — Waybar stylesheet (colors.css is symlinked by nuri-run at runtime) */
+@import "colors.css";
+
+* {
+    font-family: "IBM Plex Sans", "JetBrainsMono Nerd Font", sans-serif;
+    font-size: 12.5px;
+    font-weight: 500;
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+}
+
+window#waybar {
+    background: transparent;
+    color: @nuri_fg;
+}
+
+#custom-launcher,
+#workspaces,
+#window,
+#system-info,
+#levels,
+#language,
+#idle_inhibitor,
+#clock,
+#control,
+#tray {
+    background: @nuri_bg;
+    border: 1px solid @nuri_border;
+    border-radius: 12px;
+    padding: 0 10px;
+    margin: 0 2px;
+}
+
+#custom-launcher {
+    color: @nuri_accent;
+    font-family: "JetBrainsMono Nerd Font", monospace;
+    font-size: 14px;
+    padding: 0 12px;
+}
+
+#workspaces button {
+    color: @nuri_fg_muted;
+    padding: 0 6px;
+    margin: 4px 1px;
+    border-radius: 8px;
+    background: transparent;
+}
+
+#workspaces button.active {
+    color: @nuri_accent;
+    background: @nuri_surface2;
+}
+
+#workspaces button.urgent {
+    color: @nuri_coral;
+}
+
+#window {
+    color: @nuri_fg_muted;
+    background: transparent;
+    border-color: transparent;
+}
+
+#cpu,
+#memory,
+#temperature,
+#custom-brightness,
+#custom-battery,
+#custom-volume,
+#custom-microphone,
+#custom-record,
+#custom-dnd,
+#custom-bluetooth,
+#custom-network,
+#custom-power {
+    padding: 0 6px;
+}
+
+#temperature.critical,
+#custom-battery.critical,
+#custom-record.recording {
+    color: @nuri_coral;
+}
+
+#custom-battery.warning,
+#custom-volume.warning,
+#custom-brightness.warning {
+    color: @nuri_yellow;
+}
+
+#custom-battery.charging {
+    color: @nuri_accent;
+}
+
+#custom-volume.muted,
+#custom-microphone.muted,
+#custom-bluetooth.off,
+#custom-network.offline {
+    color: @nuri_fg_muted;
+}
+
+#custom-dnd.enabled {
+    color: @nuri_yellow;
+}
+
+#custom-power {
+    color: @nuri_coral;
+    padding-right: 4px;
+}
+
+#clock {
+    color: @nuri_fg;
+    font-weight: 600;
+}
+
+#idle_inhibitor.activated {
+    color: @nuri_yellow;
+}
+
+tooltip {
+    background: @nuri_surface;
+    border: 1px solid @nuri_border;
+    border-radius: 10px;
+    color: @nuri_fg;
+}

@@ -1,0 +1,12 @@
+# Nuri — Standard swaylock configuration (no swaylock-effects flags)
+# Colors are prepended at runtime by `nuri-run swaylock` / `nuri-power lock`.
+
+ignore-empty-password
+show-failed-attempts
+indicator-caps-lock
+show-keyboard-layout
+font=IBM Plex Sans
+font-size=16
+indicator-radius=86
+indicator-thickness=6
+scaling=fill

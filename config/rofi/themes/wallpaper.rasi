@@ -1,0 +1,61 @@
+/* Nuri — Rofi wallpaper selector grid theme */
+@import "colors.rasi"
+
+* {
+    background-color: transparent;
+    text-color:       @nuri-fg;
+}
+
+window {
+    width:            780px;
+    background-color: @nuri-bg;
+    border:           2px;
+    border-color:     @nuri-accent;
+    border-radius:    14px;
+    padding:          14px;
+}
+
+mainbox {
+    spacing: 10px;
+}
+
+inputbar {
+    background-color: @nuri-surface;
+    border:           1px;
+    border-color:     @nuri-border;
+    border-radius:    10px;
+    padding:          8px 12px;
+    spacing:          8px;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    text-color: @nuri-accent;
+}
+
+listview {
+    lines:     2;
+    columns:   3;
+    spacing:   10px;
+    scrollbar: false;
+}
+
+element {
+    orientation:   vertical;
+    padding:       8px;
+    border-radius: 10px;
+    spacing:       6px;
+}
+
+element selected.normal {
+    background-color: @nuri-surface2;
+    text-color:       @nuri-accent;
+}
+
+element-icon {
+    size: 160px;
+}
+
+element-text {
+    horizontal-align: 0.5;
+}

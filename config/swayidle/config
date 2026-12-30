@@ -1,0 +1,8 @@
+# Nuri — swayidle configuration (delegates lock & suspend to nuri-power)
+
+timeout 180 'command -v brightnessctl >/dev/null 2>&1 && brightnessctl -s set 15% || true' resume 'command -v brightnessctl >/dev/null 2>&1 && brightnessctl -r || true'
+timeout 300 'nuri-power lock'
+timeout 420 'nuri msg action power-off-monitors' resume 'nuri msg action power-on-monitors'
+timeout 900 'nuri-power suspend'
+before-sleep 'nuri-power lock'
+after-resume 'nuri msg action power-on-monitors'

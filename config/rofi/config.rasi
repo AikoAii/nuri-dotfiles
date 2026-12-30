@@ -1,0 +1,21 @@
+// Nuri — Rofi Wayland configuration
+// Theme colors (colors.rasi) are symlinked at runtime inside $XDG_CACHE_HOME/nuri/runtime/rofi/.
+
+configuration {
+    modi:                "drun,window,run";
+    show-icons:          true;
+    // Set your preferred installed icon theme locally if desired (e.g. "Tela-circle-green").
+    display-drun:        "󰍉";
+    display-window:      "";
+    display-run:         "";
+    drun-display-format: "{name}";
+    window-format:       "{w} · {t}";
+    font:                "IBM Plex Sans 10.5";
+    matching:            "fuzzy";
+    sorting-method:      "fzf";
+    case-sensitive:      false;
+    cycle:               true;
+    scroll-method:       0;
+}
+
+@theme "themes/launcher.rasi"
