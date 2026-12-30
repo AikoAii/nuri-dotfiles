@@ -1,0 +1,6 @@
+# Nuri — Yazi minimal keymap overrides (validated for Yazi 26.9.1)
+[mgr]
+prepend_keymap = [
+    { on = ["<C-h>"], run = "hidden toggle", desc = "Toggle hidden files" },
+    { on = ["g", "h"], run = "cd ~", desc = "Go home" },
+]

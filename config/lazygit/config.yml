@@ -1,0 +1,28 @@
+# Nuri — Minimal opt-in Lazygit configuration (Nuri Pastel palette)
+gui:
+  showIcons: false
+  nerdFontsVersion: "3"
+  border: rounded
+  theme:
+    activeBorderColor:
+      - "#8cc8a6"
+      - bold
+    inactiveBorderColor:
+      - "#3e4d46"
+    optionsTextColor:
+      - "#8ec0dc"
+    selectedLineBgColor:
+      - "#2f3b35"
+    cherryPickedCommitBgColor:
+      - "#232c28"
+    cherryPickedCommitFgColor:
+      - "#8cc8a6"
+    unstagedChangesColor:
+      - "#e89b9b"
+    defaultFgColor:
+      - "#e4efe9"
+    searchingActiveBorderColor:
+      - "#e9d999"
+git:
+  autoFetch: false
+  autoRefresh: true

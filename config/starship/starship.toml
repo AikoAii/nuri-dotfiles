@@ -1,0 +1,50 @@
+# Nuri — Minimalist Starship prompt (Nuri Pastel palette)
+add_newline = true
+scan_timeout = 30
+command_timeout = 400
+palette = "nuri_pastel"
+
+format = """\
+$directory\
+$git_branch\
+$git_status\
+$cmd_duration\
+$line_break\
+$character"""
+
+[character]
+success_symbol = "[❯](bold accent)"
+error_symbol = "[❯](bold coral)"
+vimcmd_symbol = "[❮](bold teal)"
+
+[directory]
+truncation_length = 3
+truncate_to_repo = true
+style = "bold sky"
+read_only = " "
+read_only_style = "coral"
+format = "[$path]($style)[$read_only]($read_only_style) "
+
+[git_branch]
+symbol = " "
+style = "bold accent"
+truncation_length = 24
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "yellow"
+format = "([$all_status$ahead_behind]($style) )"
+
+[cmd_duration]
+min_time = 2000
+style = "muted"
+format = "[took $duration]($style) "
+
+[palettes.nuri_pastel]
+accent = "#8cc8a6"
+teal   = "#7ec4be"
+sky    = "#8ec0dc"
+yellow = "#e9d999"
+coral  = "#e89b9b"
+fg     = "#e4efe9"
+muted  = "#9eb3a8"
