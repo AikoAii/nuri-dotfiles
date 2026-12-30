@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-power [OPTIONS] <lock|suspend|logout|reboot|poweroff>
+
+Safe, non-interactive power and session actions for Nuri.
+- Never writes raw sysfs (/sys/power/state).
+- Uses non-interactive privilege elevation (doas -n / sudo -n) directly on the
+  target command so wlogout never hangs waiting for a password prompt.
+- Ensures swaylock is running before suspending.
+
+Options:
+  --dry-run            Print planned actions without executing them
+  --skip-confirmation  Pass --skip-confirmation to `niri msg action quit`
+  -h, --help           Show this help
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+skip_confirm=0
+action=""
+
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        --skip-confirmation)
+            skip_confirm=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+        *)
+            if [[ -z "$action" ]]; then
+                action="$1"
+                shift
+            else
+                nuri_err "Unexpected argument: $1"
+                usage >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+if [[ -z "$action" && $# -gt 0 ]]; then
+    action="$1"
+    shift
+fi
+
+if [[ -z "$action" || $# -gt 0 ]]; then
+    usage >&2
+    exit 2
+fi
+
+nuri_resolve_context || true
+
+current_uid="${UID:-$(id -u)}"
+
+swaylock_running() {
+    if nuri_has pgrep; then
+        pgrep -u "$current_uid" -x swaylock >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+build_swaylock_cmd() {
+    local -n _out_cmd="$1"
+    _out_cmd=(swaylock -f)
+    if [[ -n "${NURI_CONFIG_ROOT:-}" && -r "$NURI_CONFIG_ROOT/swaylock/config" ]]; then
+        _out_cmd+=(-C "$NURI_CONFIG_ROOT/swaylock/config")
+    fi
+}
+
+# Print or execute a command directly.
+run_or_print() {
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "$@")"
+        return 0
+    fi
+    "$@"
+}
+
+# Attempt non-interactive privileged execution of the exact target command.
+# Never probes `doas -n true` / `sudo -n true` since rules may be command-specific.
+resolve_elevated_cmd() {
+    local -n _out_elev="$1"
+    shift
+    if (( current_uid == 0 )); then
+        _out_elev=("$@")
+        return 0
+    fi
+    if nuri_has doas; then
+        _out_elev=(doas -n -- "$@")
+        return 0
+    fi
+    if nuri_has sudo; then
+        _out_elev=(sudo -n -- "$@")
+        return 0
+    fi
+    return 1
+}
+
+action_lock() {
+    if ! nuri_has swaylock; then
+        nuri_notify "Nuri Power" "swaylock is not installed; cannot lock screen" "critical"
+        return 127
+    fi
+
+    if [[ "$dry_run" != "1" ]] && swaylock_running; then
+        nuri_log "swaylock is already running"
+        return 0
+    fi
+
+    local -a lock_cmd=()
+    build_swaylock_cmd lock_cmd
+    run_or_print "${lock_cmd[@]}"
+}
+
+action_suspend() {
+    # Always require and engage swaylock before suspending.
+    if ! nuri_has swaylock; then
+        nuri_notify "Nuri Power" "Suspend cancelled: swaylock is not installed" "critical"
+        return 127
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        local -a lock_cmd=()
+        build_swaylock_cmd lock_cmd
+        if swaylock_running; then
+            printf '[DRY-RUN] swaylock already running (skip launch)\n'
+        else
+            printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "${lock_cmd[@]}")"
+        fi
+    else
+        if ! swaylock_running; then
+            local -a lock_cmd=()
+            build_swaylock_cmd lock_cmd
+            if ! "${lock_cmd[@]}"; then
+                nuri_notify "Nuri Power" "Suspend cancelled: swaylock failed to start" "critical"
+                return 1
+            fi
+            local i
+            for (( i = 0; i < 10; i++ )); do
+                swaylock_running && break
+                sleep 0.05
+            done
+            if ! swaylock_running; then
+                nuri_notify "Nuri Power" "Suspend cancelled: screen locker is not active" "critical"
+                return 1
+            fi
+        fi
+    fi
+
+    # Backend priority: zzz (non-systemd default) -> loginctl suspend (elogind fallback).
+    local zzz_bin=""
+    zzz_bin="$(command -v zzz 2>/dev/null || true)"
+
+    if [[ -n "$zzz_bin" ]]; then
+        local -a zzz_cmd=()
+        if (( current_uid == 0 )) || [[ -u "$zzz_bin" ]]; then
+            zzz_cmd=("$zzz_bin")
+        elif resolve_elevated_cmd zzz_cmd "$zzz_bin"; then
+            :
+        else
+            zzz_cmd=("$zzz_bin")
+        fi
+
+        if [[ "$dry_run" == "1" ]]; then
+            printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "${zzz_cmd[@]}")"
+            return 0
+        fi
+
+        if "${zzz_cmd[@]}"; then
+            return 0
+        fi
+        nuri_warn "zzz suspend failed (non-interactive auth or permission denied)"
+    fi
+
+    if nuri_has loginctl; then
+        if [[ "$dry_run" == "1" ]]; then
+            printf '[DRY-RUN] %s\n' "$(nuri_print_cmd loginctl suspend)"
+            return 0
+        fi
+        if loginctl suspend; then
+            return 0
+        fi
+        nuri_warn "loginctl suspend failed"
+    fi
+
+    nuri_notify "Nuri Power" "No working suspend backend (configure NOPASSWD for zzz or enable elogind)" "critical"
+    return 1
+}
+
+action_logout() {
+    if [[ -z "${NIRI_SOCKET:-}" ]]; then
+        nuri_notify "Nuri Power" "Cannot logout: NIRI_SOCKET is not set" "critical"
+        return 1
+    fi
+    if [[ "$dry_run" != "1" && ! -S "$NIRI_SOCKET" ]]; then
+        nuri_notify "Nuri Power" "Cannot logout: NIRI_SOCKET is not a valid socket ($NIRI_SOCKET)" "critical"
+        return 1
+    fi
+    if ! nuri_has niri; then
+        nuri_notify "Nuri Power" "Cannot logout: niri binary not found" "critical"
+        return 127
+    fi
+
+    local -a quit_cmd=(niri msg action quit)
+    if (( skip_confirm == 1 )); then
+        quit_cmd+=(--skip-confirmation)
+    fi
+    run_or_print "${quit_cmd[@]}"
+}
+
+action_system_power() {
+    local op="$1" # reboot | poweroff
+
+    if nuri_has loginctl; then
+        if [[ "$dry_run" == "1" ]]; then
+            printf '[DRY-RUN] %s\n' "$(nuri_print_cmd loginctl "$op")"
+            return 0
+        fi
+        if loginctl "$op"; then
+            return 0
+        fi
+        nuri_warn "loginctl $op failed; trying non-interactive privileged fallback"
+    fi
+
+    local target_bin=""
+    target_bin="$(command -v "$op" 2>/dev/null || true)"
+    if [[ -z "$target_bin" ]]; then
+        nuri_notify "Nuri Power" "Cannot $op: neither loginctl nor $op command available" "critical"
+        return 127
+    fi
+
+    local -a priv_cmd=()
+    if ! resolve_elevated_cmd priv_cmd "$target_bin"; then
+        nuri_notify "Nuri Power" "Cannot $op: doas/sudo not found for non-interactive elevation" "critical"
+        return 1
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] %s\n' "$(nuri_print_cmd "${priv_cmd[@]}")"
+        return 0
+    fi
+
+    if ! "${priv_cmd[@]}"; then
+        nuri_notify "Nuri Power" "Failed to $op (non-interactive privilege denied or command failed)" "critical"
+        return 1
+    fi
+}
+
+case "$action" in
+    lock)     action_lock ;;
+    suspend)  action_suspend ;;
+    logout)   action_logout ;;
+    reboot)   action_system_power reboot ;;
+    poweroff) action_system_power poweroff ;;
+    *)
+        nuri_err "Unknown action: $action"
+        usage >&2
+        exit 2
+        ;;
+esac
