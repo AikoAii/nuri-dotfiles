@@ -1,0 +1,45 @@
+// Nuri — Scrollable-tiling layout (colors supplied by colors.kdl)
+
+layout {
+    gaps 8
+    center-focused-column "never"
+
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+
+    default-column-width {
+        proportion 0.5
+    }
+
+    preset-window-heights {
+        proportion 0.5
+        proportion 1.0
+    }
+
+    focus-ring {
+        width 2
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        on
+        softness 16
+        spread 2
+        offset x=0 y=4
+    }
+
+    insert-hint {
+        // Color provided by colors.kdl
+    }
+}
+
+animations {
+    // Smooth and lightweight defaults; set `off` in local.kdl on low-power GPUs.
+    slowdown 1.0
+}

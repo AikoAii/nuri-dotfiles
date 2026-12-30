@@ -1,0 +1,121 @@
+// Nuri — Niri keybindings (ergonomic scrollable-tiling, familiar from Nuroneko)
+// Parsed dynamically by `nuri-menu keybinds` for the Super+/ cheatsheet.
+
+binds {
+    // --- Applications & CLI/TUI ---
+    Mod+Return hotkey-overlay-title="Terminal" { spawn "nuri-menu" "terminal"; }
+    Mod+D hotkey-overlay-title="App Launcher" { spawn "nuri-menu" "apps"; }
+    Mod+Shift+D hotkey-overlay-title="Quick Menu" { spawn "nuri-menu" "hub"; }
+    Mod+E hotkey-overlay-title="File Manager (Yazi)" { spawn "nuri-menu" "fm"; }
+    Ctrl+Shift+Escape hotkey-overlay-title="System Monitor (htop)" { spawn "nuri-menu" "monitor"; }
+    Mod+Shift+A hotkey-overlay-title="Audio Mixer (wiremix)" { spawn "nuri-menu" "audio"; }
+    Mod+Alt+W hotkey-overlay-title="Network Menu" { spawn "nuri-net" "menu"; }
+    Mod+Alt+B hotkey-overlay-title="Bluetooth Menu" { spawn "nuri-bt" "menu"; }
+
+    // --- Overview & Window Lifecycle ---
+    Mod+Tab repeat=false hotkey-overlay-title="Toggle Overview" { toggle-overview; }
+    Mod+Q repeat=false hotkey-overlay-title="Close Window" { close-window; }
+    Mod+F hotkey-overlay-title="Maximize Column" { maximize-column; }
+    Alt+Return hotkey-overlay-title="Fullscreen Window" { fullscreen-window; }
+    Mod+Space hotkey-overlay-title="Toggle Floating" { toggle-window-floating; }
+    Mod+Shift+Space hotkey-overlay-title="Switch Tile/Float Focus" { switch-focus-between-floating-and-tiling; }
+    Mod+C hotkey-overlay-title="Center Column" { center-column; }
+
+    // --- Focus & Navigation ---
+    Mod+Left hotkey-overlay-title="Focus Column Left" { focus-column-left; }
+    Mod+Right hotkey-overlay-title="Focus Column Right" { focus-column-right; }
+    Mod+Up hotkey-overlay-title="Focus Window Up" { focus-window-up; }
+    Mod+Down hotkey-overlay-title="Focus Window Down" { focus-window-down; }
+    Mod+H { focus-column-left; }
+    Mod+L { focus-column-right; }
+    Mod+K { focus-window-up; }
+    Mod+J { focus-window-down; }
+    Mod+Home hotkey-overlay-title="Focus First Column" { focus-column-first; }
+    Mod+End hotkey-overlay-title="Focus Last Column" { focus-column-last; }
+
+    // --- Move & Stack ---
+    Mod+Shift+Left hotkey-overlay-title="Move Column Left" { move-column-left; }
+    Mod+Shift+Right hotkey-overlay-title="Move Column Right" { move-column-right; }
+    Mod+Shift+Up hotkey-overlay-title="Move Window Up" { move-window-up; }
+    Mod+Shift+Down hotkey-overlay-title="Move Window Down" { move-window-down; }
+    Mod+Shift+H { move-column-left; }
+    Mod+Shift+K { move-window-up; }
+    Mod+Shift+J { move-window-down; }
+    Mod+BracketLeft hotkey-overlay-title="Consume/Expel Left" { consume-or-expel-window-left; }
+    Mod+BracketRight hotkey-overlay-title="Consume/Expel Right" { consume-or-expel-window-right; }
+
+    // --- Column Width & Window Height ---
+    Mod+R hotkey-overlay-title="Cycle Column Width" { switch-preset-column-width; }
+    Mod+Shift+R hotkey-overlay-title="Cycle Window Height" { switch-preset-window-height; }
+    Mod+Minus hotkey-overlay-title="Shrink Column Width" { set-column-width "-10%"; }
+    Mod+Equal hotkey-overlay-title="Expand Column Width" { set-column-width "+10%"; }
+    Mod+Shift+Minus { set-window-height "-10%"; }
+    Mod+Shift+Equal { set-window-height "+10%"; }
+
+    // --- Workspaces ---
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up { focus-workspace-up; }
+    Mod+Ctrl+Down { focus-workspace-down; }
+    Mod+Ctrl+Up { focus-workspace-up; }
+    Mod+Ctrl+Shift+Down { move-column-to-workspace-down; }
+    Mod+Ctrl+Shift+Up { move-column-to-workspace-up; }
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-up; }
+
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+6 { focus-workspace 6; }
+    Mod+7 { focus-workspace 7; }
+    Mod+8 { focus-workspace 8; }
+    Mod+9 { focus-workspace 9; }
+
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+    Mod+Shift+5 { move-column-to-workspace 5; }
+    Mod+Shift+6 { move-column-to-workspace 6; }
+    Mod+Shift+7 { move-column-to-workspace 7; }
+    Mod+Shift+8 { move-column-to-workspace 8; }
+    Mod+Shift+9 { move-column-to-workspace 9; }
+
+    // --- Screenshots, OCR & Screen Recording ---
+    Print hotkey-overlay-title="Screenshot (Region)" { screenshot; }
+    Shift+Print hotkey-overlay-title="Screenshot (Screen)" { screenshot-screen; }
+    Ctrl+Print hotkey-overlay-title="Screenshot (Window)" { screenshot-window; }
+    Mod+O hotkey-overlay-title="OCR Region (optional)" { spawn "nuri-menu" "ocr"; }
+    Mod+Alt+R hotkey-overlay-title="Toggle Screen Record (optional)" { spawn "nuri-menu" "record"; }
+
+    // --- Clipboard, Wallpaper & Notifications ---
+    Mod+V hotkey-overlay-title="Clipboard History" { spawn "nuri-menu" "clip"; }
+    Mod+Shift+V hotkey-overlay-title="Clear Clipboard" { spawn "nuri-menu" "clip-clear"; }
+    Mod+W hotkey-overlay-title="Wallpaper Selector" { spawn "nuri-menu" "wallpaper"; }
+    Mod+Shift+W hotkey-overlay-title="Random Wallpaper" { spawn "nuri-menu" "wallpaper-random"; }
+    Mod+N hotkey-overlay-title="Restore Notification History" { spawn "nuri-bar" "dnd" "panel"; }
+    Mod+Ctrl+N hotkey-overlay-title="Dismiss Notifications" { spawn "nuri-bar" "dnd" "dismiss"; }
+    Mod+Ctrl+Shift+N hotkey-overlay-title="Toggle DND" { spawn "nuri-bar" "dnd" "toggle"; }
+
+    // --- Session, Power & Help ---
+    Mod+Slash hotkey-overlay-title="Keybinds Cheatsheet" { spawn "nuri-menu" "keybinds"; }
+    Mod+Escape hotkey-overlay-title="Power Menu" { spawn "nuri-menu" "power"; }
+    Mod+Shift+L hotkey-overlay-title="Lock Screen" { spawn "nuri-power" "lock"; }
+    Mod+Ctrl+R hotkey-overlay-title="Reload Niri Config" { spawn "nuri" "msg" "action" "load-config-file"; }
+    Mod+Shift+B hotkey-overlay-title="Restart Waybar" { spawn "nuri-bar" "restart"; }
+    Mod+Ctrl+Shift+E hotkey-overlay-title="Exit Niri" { quit; }
+    Mod+F12 allow-inhibiting=false hotkey-overlay-title="Toggle Shortcut Inhibit" { toggle-keyboard-shortcuts-inhibit; }
+
+    // --- Hardware & Media Keys ---
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "nuri-level" "vol-up"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "nuri-level" "vol-down"; }
+    XF86AudioMute allow-when-locked=true { spawn "nuri-level" "vol-mute"; }
+    XF86AudioMicMute allow-when-locked=true { spawn "nuri-level" "mic-mute"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "nuri-level" "bri-up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "nuri-level" "bri-down"; }
+    XF86AudioPlay allow-when-locked=true { spawn "playerctl" "play-pause"; }
+    XF86AudioPause allow-when-locked=true { spawn "playerctl" "play-pause"; }
+    XF86AudioNext allow-when-locked=true { spawn "playerctl" "next"; }
+    XF86AudioPrev allow-when-locked=true { spawn "playerctl" "previous"; }
+}

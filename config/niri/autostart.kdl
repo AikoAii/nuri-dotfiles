@@ -1,0 +1,14 @@
+// Nuri — Session autostart (single lifecycle ownership)
+// Every daemon is routed through `nuri-run --autostart`, which skips launching
+// when NURI_NESTED=1 so nested test sessions never collide with host daemons.
+//
+// NOTE: Audio (pipewire/wireplumber) and system daemons (seatd, turnstiled,
+// dbus, connmand/NetworkManager, tlp) are owned by dinit — NOT spawned here.
+
+spawn-at-startup "nuri-run" "--autostart" "awww-daemon" "--format" "xrgb"
+spawn-at-startup "nuri-run" "--autostart" "waybar"
+spawn-at-startup "nuri-run" "--autostart" "mako"
+spawn-at-startup "nuri-run" "--autostart" "swayidle"
+spawn-at-startup "nuri-run" "--autostart" "nuri-bar" "polkit"
+spawn-at-startup "nuri-run" "--autostart" "wl-paste" "--type" "text" "--watch" "cliphist" "-max-items" "50" "store"
+spawn-at-startup "nuri-run" "--autostart" "wl-paste" "--type" "image" "--watch" "cliphist" "-max-items" "20" "store"

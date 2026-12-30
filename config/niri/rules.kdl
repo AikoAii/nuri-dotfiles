@@ -1,0 +1,34 @@
+// Nuri — Generic window & layer rules (no hardcoded user paths)
+
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+
+// Floating utility & dialog windows
+window-rule {
+    match title=r#"(?i)^(picture-in-picture|open file|save file|select folder|choose files)$"#
+    open-floating true
+}
+
+window-rule {
+    match app-id=r#"^(xdg-desktop-portal-gtk|org\.gnome\.Calculator|qalculate-.*|nuri-popup|wiremix-float)$"#
+    open-floating true
+}
+
+window-rule {
+    match app-id=r#"^(org\.gnome\.Loupe|imv|feh|mpv)$"#
+    open-floating true
+}
+
+// Slight transparency for unfocused terminal windows while keeping focused crisp
+window-rule {
+    match app-id=r#"^(foot|Alacritty|kitty)$"# is-focused=false
+    opacity 0.94
+}
+
+// Layer rules: keep notification & launcher overlays crisp
+layer-rule {
+    match namespace=r#"^(waybar|notifications|rofi|logout_dialog)$"#
+    place-within-backdrop false
+}

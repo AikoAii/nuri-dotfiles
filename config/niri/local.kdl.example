@@ -1,0 +1,34 @@
+// Nuri — Machine-local overrides (copy to local.kdl; never commit local.kdl)
+// Keep machine-specific monitor names, input devices, and GPU env vars here.
+
+// --- Monitor example (run `niri msg outputs` to discover names) ---
+// output "DP-1" {
+//     mode "1920x1080@60.000"
+//     scale 1.0
+//     position x=0 y=0
+// }
+
+// --- Touchpad / keyboard override example ---
+// input {
+//     keyboard {
+//         xkb {
+//             layout "us"
+//             options "caps:escape"
+//         }
+//     }
+//     touchpad {
+//         natural-scroll true
+//     }
+// }
+
+// --- Optional low-power GPU setting ---
+// animations {
+//     off
+// }
+
+// --- Optional Nvidia proprietary notes ---
+// Do NOT set these globally in the shared repo; enable only if your setup needs them:
+// environment {
+//     __GLX_VENDOR_LIBRARY_NAME "nvidia"
+//     LIBVA_DRIVER_NAME "nvidia"
+// }

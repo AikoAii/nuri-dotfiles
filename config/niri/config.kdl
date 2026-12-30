@@ -1,0 +1,32 @@
+// Nuri — Niri root configuration (modular KDL)
+// Generated theme tokens (colors.kdl) and machine overrides (local.kdl) are
+// resolved and staged at runtime inside $XDG_CACHE_HOME/nuri/runtime/niri/.
+
+include "input.kdl"
+include "layout.kdl"
+include "rules.kdl"
+include "keybinds.kdl"
+include "autostart.kdl"
+
+// Runtime-staged dynamic/fallback theme palette and optional per-machine overrides.
+include optional=true "colors.kdl"
+include optional=true "local.kdl"
+
+prefer-no-csd
+
+screenshot-path "~/Pictures/Screenshots/nuri-%Y-%m-%d_%H-%M-%S.png"
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+environment {
+    GDK_BACKEND "wayland,x11,*"
+    QT_QPA_PLATFORM "wayland;xcb"
+    QT_WAYLAND_DISABLE_WINDOWDECORATION "1"
+    QT_AUTO_SCREEN_SCALE_FACTOR "1"
+    CLUTTER_BACKEND "wayland"
+    ELECTRON_OZONE_PLATFORM_HINT "auto"
+    MOZ_ENABLE_WAYLAND "1"
+    _JAVA_AWT_WM_NONREPARENTING "1"
+}

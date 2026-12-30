@@ -1,0 +1,28 @@
+// Nuri — Generic input configuration (no hardcoded device names)
+// Put device-specific overrides in local.kdl (see local.kdl.example).
+
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+        numlock
+        repeat-delay 250
+        repeat-rate 50
+    }
+
+    touchpad {
+        tap
+        dwt
+        dwtp
+        // natural-scroll
+        accel-speed 0.0
+    }
+
+    mouse {
+        accel-profile "flat"
+        accel-speed 0.0
+    }
+
+    focus-follows-mouse max-scroll-amount="0%"
+}
