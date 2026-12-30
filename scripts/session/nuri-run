@@ -16,9 +16,11 @@ Usage: nuri-run [OPTIONS] [--] <command> [args...]
 Single dispatcher that resolves Nuri config paths for isolated or primary mode.
 
 Options:
-  --dry-run     Print resolved environment and final command without executing
-  --print-env   Print resolved Nuri environment variables and exit 0
-  -h, --help    Show this help
+  --dry-run               Print resolved environment and final command without executing
+  --print-env             Print resolved Nuri environment variables and exit 0
+  --autostart             Skip execution when NURI_NESTED=1 (guards background daemons)
+  --allow-missing-config  Fall back to launching target without -c when config is absent
+  -h, --help              Show this help
 
 Environment overrides:
   NURI_MODE         isolated | primary (overrides mode.env)
@@ -56,6 +58,8 @@ require_config_file() {
 
 dry_run="${NURI_DRY_RUN:-0}"
 only_print_env=0
+autostart_mode=0
+allow_missing_config=0
 
 while (( $# > 0 )); do
     case "$1" in
@@ -65,6 +69,14 @@ while (( $# > 0 )); do
             ;;
         --print-env)
             only_print_env=1
+            shift
+            ;;
+        --autostart)
+            autostart_mode=1
+            shift
+            ;;
+        --allow-missing-config)
+            allow_missing_config=1
             shift
             ;;
         -h|--help)
@@ -87,6 +99,7 @@ while (( $# > 0 )); do
 done
 
 nuri_resolve_context
+nuri_extend_path
 
 if (( only_print_env == 1 )); then
     print_env
@@ -99,6 +112,11 @@ if (( $# == 0 )); then
     exit 2
 fi
 
+if (( autostart_mode == 1 )) && [[ "${NURI_NESTED:-0}" == "1" ]]; then
+    nuri_log "Nested mode active: skipping autostart command: $(nuri_print_cmd "$@")"
+    exit 0
+fi
+
 target="$1"
 shift
 target_name="${target##*/}"
@@ -107,15 +125,16 @@ declare -a cmd=()
 
 case "$target_name" in
     niri)
-        cfg="${NURI_NIRI_CONFIG:-$NURI_CONFIG_ROOT/niri/config.kdl}"
-        if [[ "$dry_run" == "1" ]]; then
-            if [[ ! -r "$cfg" ]]; then
-                nuri_err "Missing config for 'niri': $cfg (refusing to fall back to default ~/.config/niri)"
-                print_env >&2
-                exit 1
-            fi
+        src_cfg="${NURI_NIRI_CONFIG:-$NURI_CONFIG_ROOT/niri/config.kdl}"
+        if [[ ! -r "$src_cfg" ]]; then
+            nuri_err "Missing config for 'niri': $src_cfg (refusing to fall back to default ~/.config/niri)"
+            [[ "$dry_run" == "1" ]] && print_env >&2
+            exit 1
+        fi
+        if [[ -n "${NURI_NIRI_CONFIG:-}" ]]; then
+            cfg="$src_cfg"
         else
-            require_config_file "niri" "$cfg"
+            cfg="$(nuri_stage_niri)"
         fi
         cmd=("$target" -c "$cfg" "$@")
         ;;
@@ -124,22 +143,30 @@ case "$target_name" in
         css="$NURI_CONFIG_ROOT/waybar/style.css"
         require_config_file "waybar" "$cfg"
         require_config_file "waybar" "$css"
-        cmd=("$target" -c "$cfg" -s "$css" "$@")
+        stage_dir="$(nuri_stage_waybar)"
+        cmd=("$target" -c "$stage_dir/config.jsonc" -s "$stage_dir/style.css" "$@")
         ;;
     mako)
-        cfg="${NURI_MAKO_CONFIG:-$NURI_CONFIG_ROOT/mako/config}"
-        require_config_file "mako" "$cfg"
+        src_cfg="${NURI_MAKO_CONFIG:-$NURI_CONFIG_ROOT/mako/config}"
+        require_config_file "mako" "$src_cfg"
+        if [[ -n "${NURI_MAKO_CONFIG:-}" ]]; then
+            cfg="$src_cfg"
+        else
+            cfg="$(nuri_stage_mako)"
+        fi
         cmd=("$target" -c "$cfg" "$@")
         ;;
     rofi)
         cfg="$NURI_CONFIG_ROOT/rofi/config.rasi"
         require_config_file "rofi" "$cfg"
-        cmd=("$target" -config "$cfg" "$@")
+        staged_cfg="$(nuri_stage_rofi)"
+        cmd=("$target" -config "$staged_cfg" "$@")
         ;;
     swaylock)
         cfg="$NURI_CONFIG_ROOT/swaylock/config"
         require_config_file "swaylock" "$cfg"
-        cmd=("$target" -C "$cfg" "$@")
+        staged_cfg="$(nuri_stage_swaylock)"
+        cmd=("$target" -C "$staged_cfg" "$@")
         ;;
     swayidle)
         cfg="$NURI_CONFIG_ROOT/swayidle/config"
@@ -151,12 +178,18 @@ case "$target_name" in
         css="$NURI_CONFIG_ROOT/wlogout/style.css"
         require_config_file "wlogout" "$layout"
         require_config_file "wlogout" "$css"
-        cmd=("$target" -l "$layout" -C "$css" "$@")
+        stage_dir="$(nuri_stage_wlogout)"
+        cmd=("$target" -l "$stage_dir/layout" -C "$stage_dir/style.css" "$@")
         ;;
     foot)
         cfg="$NURI_CONFIG_ROOT/foot/foot.ini"
-        require_config_file "foot" "$cfg"
-        cmd=("$target" -c "$cfg" "$@")
+        if [[ -r "$cfg" ]]; then
+            cmd=("$target" -c "$cfg" "$@")
+        elif (( allow_missing_config == 1 )); then
+            cmd=("$target" "$@")
+        else
+            require_config_file "foot" "$cfg"
+        fi
         ;;
     *)
         cmd=("$target" "$@")

@@ -176,6 +176,9 @@ export XDG_CURRENT_DESKTOP="niri"
 export XDG_SESSION_TYPE="wayland"
 export XDG_SESSION_DESKTOP="niri"
 
+nuri_extend_path
+nuri_ensure_theme_baseline
+
 nuri_run="$_script_dir/nuri-run"
 if [[ ! -x "$nuri_run" ]]; then
     nuri_err "Missing executable dispatcher: $nuri_run"

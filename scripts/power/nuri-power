@@ -92,7 +92,13 @@ build_swaylock_cmd() {
     local -n _out_cmd="$1"
     _out_cmd=(swaylock -f)
     if [[ -n "${NURI_CONFIG_ROOT:-}" && -r "$NURI_CONFIG_ROOT/swaylock/config" ]]; then
-        _out_cmd+=(-C "$NURI_CONFIG_ROOT/swaylock/config")
+        local staged_cfg=""
+        staged_cfg="$(nuri_stage_swaylock 2>/dev/null || true)"
+        if [[ -n "$staged_cfg" && -r "$staged_cfg" ]]; then
+            _out_cmd+=(-C "$staged_cfg")
+        else
+            _out_cmd+=(-C "$NURI_CONFIG_ROOT/swaylock/config")
+        fi
     fi
 }
 
