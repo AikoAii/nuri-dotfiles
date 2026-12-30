@@ -1,0 +1,19 @@
+// Nuri Pastel — Wallust dynamic accent template for Niri
+layout {
+    focus-ring {
+        active-color "{{color2}}"
+        inactive-color "#3b4742"
+        urgent-color "{{color1}}"
+    }
+    border {
+        active-color "{{color2}}"
+        inactive-color "#3b4742"
+        urgent-color "{{color1}}"
+    }
+    shadow {
+        color "#0f151299"
+    }
+    insert-hint {
+        color "{{color2}}66"
+    }
+}

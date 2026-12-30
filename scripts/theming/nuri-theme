@@ -1,0 +1,373 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-theme [OPTIONS] <apply <wallpaper>|mode <dark|light>|reset|restore|status>
+
+Atomic Nuri Pastel + Wallust theme manager.
+- State:  $XDG_STATE_HOME/nuri/theme.state
+- Output: $XDG_CACHE_HOME/nuri/theme/
+- Gracefully falls back to static Nuri Pastel palettes if wallust is absent or fails.
+
+Options:
+  --dry-run       Print planned actions without writing state/theme files or reloading
+  --no-reload     Update theme files/state without reloading running shell daemons
+  --no-wallpaper  Skip calling `awww img`
+  -h, --help      Show this help
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+no_reload=0
+no_wallpaper=0
+
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run)      dry_run=1; shift ;;
+        --no-reload)    no_reload=1; shift ;;
+        --no-wallpaper) no_wallpaper=1; shift ;;
+        -h|--help)      usage; exit 0 ;;
+        --)             shift; break ;;
+        -*)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+        *) break ;;
+    esac
+done
+
+action="${1:-status}"
+shift || true
+
+nuri_resolve_context
+nuri_extend_path
+
+state_file="$NURI_STATE_DIR/theme.state"
+palettes_root="$NURI_REPO_ROOT/themes/nuri-pastel/palettes"
+wallust_cfg_src="$NURI_CONFIG_ROOT/wallust/wallust.toml"
+wallust_tpl_dir="$NURI_CONFIG_ROOT/wallust/templates"
+
+# Fallback to repo wallust config when running from an isolated config dir that omits it.
+if [[ ! -r "$wallust_cfg_src" ]]; then
+    wallust_cfg_src="$NURI_REPO_ROOT/config/wallust/wallust.toml"
+fi
+if [[ ! -d "$wallust_tpl_dir" ]]; then
+    wallust_tpl_dir="$NURI_REPO_ROOT/config/wallust/templates"
+fi
+
+CUR_MODE="${NURI_PALETTE:-dark}"
+CUR_WALLPAPER=""
+
+# Safe KEY=VALUE parser (allowlist only, never source/eval).
+load_theme_state() {
+    [[ -r "$state_file" ]] || return 0
+    local line key val
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+        key="${line%%=*}"
+        val="${line#*=}"
+        case "$key" in
+            MODE)
+                case "$val" in
+                    dark|light) CUR_MODE="$val" ;;
+                    *) nuri_warn "Ignoring invalid MODE in theme.state: $val" ;;
+                esac
+                ;;
+            WALLPAPER)
+                CUR_WALLPAPER="$val"
+                ;;
+        esac
+    done < "$state_file"
+}
+
+save_theme_state() {
+    local mode="$1" wallpaper="$2"
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] write state %s (MODE=%s, WALLPAPER=%s)\n' "$state_file" "$mode" "$wallpaper"
+        return 0
+    fi
+    mkdir -p -- "$NURI_STATE_DIR"
+    local tmp
+    tmp="$(mktemp "$NURI_STATE_DIR/.theme.state.XXXXXX")"
+    {
+        printf 'MODE=%s\n' "$mode"
+        printf 'WALLPAPER=%s\n' "$wallpaper"
+    } > "$tmp"
+    mv -f -- "$tmp" "$state_file"
+}
+
+atomic_install_dir() {
+    local src_dir="$1"
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] atomically install %d files from %s -> %s\n' \
+            "${#NURI_THEME_FILES[@]}" "$src_dir" "$NURI_THEME_DIR"
+        return 0
+    fi
+
+    mkdir -p -- "$NURI_THEME_DIR"
+    local f tmp
+    for f in "${NURI_THEME_FILES[@]}"; do
+        if [[ ! -r "$src_dir/$f" ]]; then
+            nuri_err "Missing expected theme file in $src_dir: $f"
+            return 1
+        fi
+        tmp="$(mktemp "$NURI_THEME_DIR/.${f}.XXXXXX")"
+        cp -- "$src_dir/$f" "$tmp"
+        mv -f -- "$tmp" "$NURI_THEME_DIR/$f"
+    done
+}
+
+apply_fallback_palette() {
+    local mode="$1"
+    local src="$palettes_root/$mode"
+    if [[ ! -d "$src" ]]; then
+        nuri_err "Fallback palette directory missing: $src"
+        return 1
+    fi
+    atomic_install_dir "$src"
+}
+
+# Build a temporary wallust config with resolved template paths and atomic stage targets.
+# Returns 0 on success (all expected files rendered & committed atomically).
+run_wallust_pipeline() {
+    local wallpaper="$1" mode="$2"
+    if ! nuri_has wallust; then
+        nuri_log "wallust not installed; using static Nuri Pastel ($mode) fallback"
+        return 1
+    fi
+    if [[ ! -r "$wallust_cfg_src" || ! -d "$wallust_tpl_dir" ]]; then
+        nuri_warn "wallust config/templates missing; using static Nuri Pastel ($mode) fallback"
+        return 1
+    fi
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] wallust run -C <staged-wallust.toml> %q (mode=%s)\n' "$wallpaper" "$mode"
+        return 0
+    fi
+
+    mkdir -p -- "$NURI_THEME_DIR"
+    local stage_dir wallust_palette tmp_cfg f
+    stage_dir="$(mktemp -d "$NURI_THEME_DIR/.stage.XXXXXX")"
+    tmp_cfg="$(mktemp "$NURI_THEME_DIR/.wallust.XXXXXX.toml")"
+
+    # Clean up temporary staging files on exit or failure.
+    # shellcheck disable=SC2329
+    _wallust_cleanup() {
+        rm -rf -- "$stage_dir" "$tmp_cfg"
+    }
+
+    wallust_palette="dark16"
+    [[ "$mode" == "light" ]] && wallust_palette="light16"
+
+    {
+        sed -E "s|^palette[[:space:]]*=.*$|palette = \"${wallust_palette}\"|" "$wallust_cfg_src"
+        printf '\n[templates]\n'
+        for f in "${NURI_THEME_FILES[@]}"; do
+            local key="${f//[^A-Za-z0-9_]/_}"
+            printf '%s = { template = "%s/%s", target = "%s/%s" }\n' \
+                "$key" "$wallust_tpl_dir" "$f" "$stage_dir" "$f"
+        done
+    } > "$tmp_cfg"
+
+    if ! wallust run -s -q -C "$tmp_cfg" "$wallpaper"; then
+        nuri_warn "wallust execution failed for $wallpaper; falling back to static Nuri Pastel ($mode)"
+        _wallust_cleanup
+        return 1
+    fi
+
+    # Verify every expected file was produced before atomically committing any.
+    for f in "${NURI_THEME_FILES[@]}"; do
+        if [[ ! -s "$stage_dir/$f" ]]; then
+            nuri_warn "wallust did not emit $f; falling back to static Nuri Pastel ($mode)"
+            _wallust_cleanup
+            return 1
+        fi
+    done
+
+    for f in "${NURI_THEME_FILES[@]}"; do
+        mv -f -- "$stage_dir/$f" "$NURI_THEME_DIR/$f"
+    done
+
+    _wallust_cleanup
+    return 0
+}
+
+apply_wallpaper_img() {
+    local wallpaper="$1"
+    (( no_wallpaper == 1 )) && return 0
+    [[ "${NURI_NESTED:-0}" == "1" ]] && {
+        nuri_log "Nested mode active: skipping awww img"
+        return 0
+    }
+    [[ -n "${WAYLAND_DISPLAY:-}" ]] || return 0
+    nuri_has awww || {
+        nuri_log "awww not installed; skipping wallpaper image update"
+        return 0
+    }
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] awww img %q --resize crop\n' "$wallpaper"
+        return 0
+    fi
+
+    if awww query >/dev/null 2>&1; then
+        awww img "$wallpaper" --resize crop >/dev/null 2>&1 || \
+            nuri_warn "Failed to update wallpaper via awww img"
+    else
+        nuri_log "awww-daemon not running; skipping wallpaper image update"
+    fi
+}
+
+reload_consumers() {
+    local mode="$1"
+    (( no_reload == 1 )) && return 0
+
+    if [[ "$dry_run" == "1" ]]; then
+        printf '[DRY-RUN] reload consumers (mode=%s, nested=%s)\n' "$mode" "${NURI_NESTED:-0}"
+        return 0
+    fi
+
+    # Refresh merged runtime configs for daemons that do not support live symlinked includes.
+    if [[ -d "$NURI_CACHE_DIR/runtime/mako" && -r "$NURI_CONFIG_ROOT/mako/config" ]]; then
+        nuri_stage_mako >/dev/null 2>&1 || true
+    fi
+    if [[ -d "$NURI_CACHE_DIR/runtime/swaylock" && -r "$NURI_CONFIG_ROOT/swaylock/config" ]]; then
+        nuri_stage_swaylock >/dev/null 2>&1 || true
+    fi
+
+    # Niri hot-reload only when NIRI_SOCKET points to an active socket.
+    if [[ -n "${NIRI_SOCKET:-}" && -S "$NIRI_SOCKET" ]] && nuri_has niri; then
+        niri msg action load-config-file >/dev/null 2>&1 || true
+    fi
+
+    # Never poke host Waybar/Mako/gsettings from nested test runs.
+    if [[ "${NURI_NESTED:-0}" == "1" ]]; then
+        nuri_log "Nested mode active: skipping host waybar/mako/gsettings reload"
+        return 0
+    fi
+
+    if nuri_has pkill && nuri_has waybar && pgrep -x waybar >/dev/null 2>&1; then
+        pkill -USR2 -x waybar >/dev/null 2>&1 || true
+    fi
+
+    if nuri_has makoctl && nuri_has pgrep && pgrep -x mako >/dev/null 2>&1; then
+        makoctl reload >/dev/null 2>&1 || true
+    fi
+
+    # Avoid mutating host gsettings when running isolated or with temp XDG_CONFIG_HOME.
+    if [[ "${NURI_MODE:-isolated}" == "primary" && "$NURI_XDG_CONFIG_HOME" == "${HOME:-}/.config" ]]; then
+        if nuri_has gsettings && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+            local scheme="prefer-dark"
+            [[ "$mode" == "light" ]] && scheme="prefer-light"
+            gsettings set org.gnome.desktop.interface color-scheme "$scheme" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+_do_apply() {
+    local wallpaper="$1"
+    if [[ ! -r "$wallpaper" ]]; then
+        nuri_err "Wallpaper file not readable: $wallpaper"
+        return 1
+    fi
+
+    if nuri_has readlink; then
+        wallpaper="$(readlink -f -- "$wallpaper" 2>/dev/null || printf '%s' "$wallpaper")"
+    fi
+
+    save_theme_state "$CUR_MODE" "$wallpaper"
+
+    if ! run_wallust_pipeline "$wallpaper" "$CUR_MODE"; then
+        apply_fallback_palette "$CUR_MODE"
+    fi
+
+    apply_wallpaper_img "$wallpaper"
+    reload_consumers "$CUR_MODE"
+}
+
+_do_reset() {
+    save_theme_state "$CUR_MODE" "$CUR_WALLPAPER"
+    apply_fallback_palette "$CUR_MODE"
+    reload_consumers "$CUR_MODE"
+}
+
+_do_mode() {
+    local new_mode="$1"
+    case "$new_mode" in
+        dark|light) ;;
+        *)
+            nuri_err "Invalid mode: $new_mode (expected: dark or light)"
+            return 2
+            ;;
+    esac
+    CUR_MODE="$new_mode"
+    save_theme_state "$CUR_MODE" "$CUR_WALLPAPER"
+    if [[ -n "$CUR_WALLPAPER" && -r "$CUR_WALLPAPER" ]] && nuri_has wallust; then
+        if ! run_wallust_pipeline "$CUR_WALLPAPER" "$CUR_MODE"; then
+            apply_fallback_palette "$CUR_MODE"
+        fi
+    else
+        apply_fallback_palette "$CUR_MODE"
+    fi
+    reload_consumers "$CUR_MODE"
+}
+
+_do_restore() {
+    if [[ -n "$CUR_WALLPAPER" && -r "$CUR_WALLPAPER" ]]; then
+        _do_apply "$CUR_WALLPAPER"
+    else
+        if [[ -n "$CUR_WALLPAPER" ]]; then
+            nuri_warn "Saved wallpaper missing ($CUR_WALLPAPER); falling back to static reset ($CUR_MODE)"
+        fi
+        _do_reset
+    fi
+}
+
+load_theme_state
+
+case "$action" in
+    apply)
+        if (( $# != 1 )); then
+            nuri_err "Usage: nuri-theme apply <wallpaper>"
+            exit 2
+        fi
+        nuri_with_lock "theme" _do_apply "$1"
+        ;;
+    mode)
+        if (( $# != 1 )); then
+            nuri_err "Usage: nuri-theme mode <dark|light>"
+            exit 2
+        fi
+        nuri_with_lock "theme" _do_mode "$1"
+        ;;
+    reset)
+        nuri_with_lock "theme" _do_reset
+        ;;
+    restore)
+        nuri_with_lock "theme" _do_restore
+        ;;
+    status)
+        printf 'MODE=%s\n' "$CUR_MODE"
+        printf 'WALLPAPER=%s\n' "${CUR_WALLPAPER:-none}"
+        printf 'THEME_DIR=%s\n' "$NURI_THEME_DIR"
+        printf 'STATE_FILE=%s\n' "$state_file"
+        printf 'WALLUST=%s\n' "$(nuri_has wallust && printf 'available' || printf 'missing (static fallback active)')"
+        ;;
+    *)
+        nuri_err "Unknown command: $action"
+        usage >&2
+        exit 2
+        ;;
+esac

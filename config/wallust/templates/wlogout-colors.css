@@ -1,0 +1,10 @@
+/* Nuri Pastel — Wallust dynamic accent template for wlogout */
+@define-color nuri_bg        rgba(18, 24, 21, 0.86);
+@define-color nuri_surface   rgba(35, 44, 40, 0.92);
+@define-color nuri_surface2  rgba(47, 59, 53, 0.96);
+@define-color nuri_border    #3e4d46;
+@define-color nuri_fg        #e4efe9;
+@define-color nuri_accent    {{color2}};
+@define-color nuri_teal      {{color6}};
+@define-color nuri_coral     {{color1}};
+@define-color nuri_yellow    {{color3}};

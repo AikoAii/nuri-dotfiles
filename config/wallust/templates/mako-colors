@@ -1,0 +1,5 @@
+# Nuri Pastel — Wallust dynamic accent template for Mako
+background-color=#1d2521ee
+text-color=#e4efe9
+border-color={{color2}}cc
+progress-color=over {{color2}}44

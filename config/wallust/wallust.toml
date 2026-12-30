@@ -1,0 +1,16 @@
+# Nuri — Wallust configuration template (no hardcoded ~ or /home paths)
+# NOTE: wallust is not installed on the current planning host; verify schema
+# flags (check_contrast, palette names, template filter syntax) once installed.
+# `nuri-theme` copies this file into $XDG_CACHE_HOME/nuri/runtime/wallust/ and
+# injects resolved template + atomic staging target paths at runtime.
+
+backend = "kmeans"
+color_space = "lch"
+palette = "dark16"
+check_contrast = true
+threshold = 11
+
+# [templates] entries are materialized dynamically by `scripts/theming/nuri-theme`.
+# Expected 1:1 template set under config/wallust/templates/:
+#   colors.kdl, waybar-colors.css, mako-colors, rofi-colors.rasi,
+#   wlogout-colors.css, swaylock-colors, foot-colors.ini, colors.env

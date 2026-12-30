@@ -268,15 +268,57 @@ cmd_record() {
 
 cmd_wallpaper() {
     local sub="${1:-select}"
-    if ! nuri_has nuri-theme; then
-        nuri_notify "Nuri Theme" "nuri-theme is not installed yet (planned in Phase 3)" "normal"
-        return 0
+    local theme_bin="$_script_dir/../theming/nuri-theme"
+    if [[ ! -x "$theme_bin" ]] && nuri_has nuri-theme; then
+        theme_bin="$(command -v nuri-theme)"
     fi
+    if [[ ! -x "$theme_bin" ]]; then
+        nuri_notify "Nuri Theme" "nuri-theme is not installed" "normal"
+        return 127
+    fi
+
+    local wall_dir="${NURI_WALL_DIR:-${XDG_DATA_HOME:-${HOME:-.}/.local/share}/wallpapers}"
+    if [[ ! -d "$wall_dir" && -d "$NURI_REPO_ROOT/assets/wallpapers" ]]; then
+        wall_dir="$NURI_REPO_ROOT/assets/wallpapers"
+    fi
+
     if [[ "$dry_run" == "1" ]]; then
-        printf '[DRY-RUN] nuri-theme %s\n' "$sub"
+        printf '[DRY-RUN] %s apply <wallpaper> (from %s, mode=%s)\n' "$theme_bin" "$wall_dir" "$sub"
         return 0
     fi
-    exec nuri-theme "$sub"
+
+    if [[ ! -d "$wall_dir" ]]; then
+        nuri_notify "Nuri Wallpaper" "Wallpaper directory not found: $wall_dir" "normal"
+        return 0
+    fi
+
+    local -a walls=()
+    mapfile -d '' -t walls < <(find "$wall_dir" -maxdepth 2 -type f \
+        \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) \
+        -print0 2>/dev/null | sort -z)
+
+    if (( ${#walls[@]} == 0 )); then
+        nuri_notify "Nuri Wallpaper" "No wallpapers found in $wall_dir" "normal"
+        return 0
+    fi
+
+    local chosen=""
+    if [[ "$sub" == "random" ]]; then
+        chosen="${walls[$(( RANDOM % ${#walls[@]} ))]}"
+    else
+        nuri_has rofi || { nuri_notify "Nuri Wallpaper" "rofi is not installed" "critical"; return 127; }
+        local -a names=()
+        local w
+        for w in "${walls[@]}"; do
+            names+=("${w#"$wall_dir"/}")
+        done
+        local pick
+        pick="$(rofi_dmenu "wallpaper" "Wallpaper" "${names[@]}")" || return 0
+        [[ -n "$pick" ]] || return 0
+        chosen="$wall_dir/$pick"
+    fi
+
+    exec "$theme_bin" apply "$chosen"
 }
 
 cmd_power() {

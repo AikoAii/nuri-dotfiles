@@ -184,7 +184,8 @@ case "$target_name" in
     foot)
         cfg="$NURI_CONFIG_ROOT/foot/foot.ini"
         if [[ -r "$cfg" ]]; then
-            cmd=("$target" -c "$cfg" "$@")
+            staged_cfg="$(nuri_stage_foot)"
+            cmd=("$target" -c "$staged_cfg" "$@")
         elif (( allow_missing_config == 1 )); then
             cmd=("$target" "$@")
         else
