@@ -1,0 +1,19 @@
+// Nuri Pastel Dark — Niri dynamic accent colors
+layout {
+    focus-ring {
+        active-color "#8cc8a6"
+        inactive-color "#3b4742"
+        urgent-color "#e89b9b"
+    }
+    border {
+        active-color "#8cc8a6"
+        inactive-color "#3b4742"
+        urgent-color "#e89b9b"
+    }
+    shadow {
+        color "#0f151299"
+    }
+    insert-hint {
+        color "#8cc8a666"
+    }
+}

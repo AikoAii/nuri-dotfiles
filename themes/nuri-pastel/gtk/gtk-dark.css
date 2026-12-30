@@ -1,0 +1,20 @@
+/* Nuri Pastel — GTK3/GTK4 lightweight color override (dark) */
+@define-color accent_color #8cc8a6;
+@define-color accent_bg_color #8cc8a6;
+@define-color accent_fg_color #161c19;
+@define-color window_bg_color #161c19;
+@define-color window_fg_color #e4efe9;
+@define-color view_bg_color #1d2521;
+@define-color view_fg_color #e4efe9;
+@define-color headerbar_bg_color #232c28;
+@define-color headerbar_fg_color #e4efe9;
+@define-color card_bg_color #232c28;
+@define-color card_fg_color #e4efe9;
+@define-color popover_bg_color #232c28;
+@define-color popover_fg_color #e4efe9;
+@define-color destructive_bg_color #e89b9b;
+@define-color destructive_fg_color #161c19;
+@define-color warning_bg_color #e9d999;
+@define-color warning_fg_color #161c19;
+@define-color success_bg_color #8cc8a6;
+@define-color success_fg_color #161c19;

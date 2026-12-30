@@ -1,0 +1,10 @@
+/* Nuri Pastel Dark — wlogout palette */
+@define-color nuri_bg        rgba(18, 24, 21, 0.86);
+@define-color nuri_surface   rgba(35, 44, 40, 0.92);
+@define-color nuri_surface2  rgba(47, 59, 53, 0.96);
+@define-color nuri_border    #3e4d46;
+@define-color nuri_fg        #e4efe9;
+@define-color nuri_accent    #8cc8a6;
+@define-color nuri_teal      #7ec4be;
+@define-color nuri_coral     #e89b9b;
+@define-color nuri_yellow    #e9d999;

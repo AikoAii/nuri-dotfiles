@@ -1,0 +1,14 @@
+/* Nuri Pastel Light — Rofi palette */
+* {
+    nuri-bg:        rgba(244, 248, 245, 0.95);
+    nuri-surface:   #eaf1ec;
+    nuri-surface2:  #dce7e0;
+    nuri-border:    #c2d1c8;
+    nuri-fg:        #1f2a24;
+    nuri-fg-muted:  #51635a;
+    nuri-accent:    #4d9c75;
+    nuri-teal:      #3e8e88;
+    nuri-sky:       #4c88ab;
+    nuri-coral:     #c96a6a;
+    nuri-yellow:    #b89835;
+}

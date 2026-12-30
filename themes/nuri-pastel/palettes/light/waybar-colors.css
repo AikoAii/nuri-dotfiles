@@ -1,0 +1,12 @@
+/* Nuri Pastel Light — Waybar palette */
+@define-color nuri_bg        rgba(244, 248, 245, 0.92);
+@define-color nuri_surface   #eaf1ec;
+@define-color nuri_surface2  #dce7e0;
+@define-color nuri_border    #c2d1c8;
+@define-color nuri_fg        #1f2a24;
+@define-color nuri_fg_muted  #51635a;
+@define-color nuri_accent    #4d9c75;
+@define-color nuri_teal      #3e8e88;
+@define-color nuri_sky       #4c88ab;
+@define-color nuri_yellow    #b89835;
+@define-color nuri_coral     #c96a6a;
