@@ -1,0 +1,9 @@
+# Nuri — External / AUR packages (handled separately; failure never aborts core install)
+# NOTE: On this planning host, bibata-cursor-theme was found in a configured repo
+# and cliamp/wl-screenrec are already installed.
+
+# TODO: verify repo package name / AUR package source: wallust
+wallust
+cliamp
+wl-screenrec
+bibata-cursor-theme

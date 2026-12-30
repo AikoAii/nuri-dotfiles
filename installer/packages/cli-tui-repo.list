@@ -1,0 +1,29 @@
+# Nuri — Optional CLI / TUI official repository packages
+# Installed only when explicitly selected (e.g. wizard toggle or --with-cli).
+
+foot
+fish
+starship
+yazi
+htop
+wiremix
+git
+ouch
+file
+fd
+ripgrep
+fzf
+bat
+zoxide
+ffmpeg
+poppler
+github-cli
+
+# Opt-in TUI configs (default OFF in installer wizard):
+# neovim
+# lazygit
+
+# Optional OCR support (Super+O):
+# tesseract
+# tesseract-data-eng
+# tesseract-data-ind

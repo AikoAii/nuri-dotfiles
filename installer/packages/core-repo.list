@@ -1,0 +1,56 @@
+# Nuri — Core official Artix/Arch repository packages
+# One package per line. Lines starting with '#' are comments or optional migration targets.
+
+# --- Compositor & Desktop Shell ---
+niri
+waybar
+rofi
+mako
+swaylock
+swayidle
+wlogout
+awww
+wl-clipboard
+cliphist
+brightnessctl
+playerctl
+grim
+slurp
+satty
+jq
+libnotify
+
+# --- Audio, Auth & Portals ---
+pipewire
+pipewire-pulse
+wireplumber
+gnome-keyring
+polkit-gnome
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-desktop-portal-gnome
+
+# --- Bluetooth & Power ---
+bluez
+bluez-utils
+tlp
+
+# --- Fonts, Icons & Toolkits ---
+ttf-jetbrains-mono-nerd
+ttf-ibm-plex
+tela-circle-icon-theme-green
+qt6-wayland
+qt5-wayland
+# Optional Qt theming:
+# kvantum
+
+# --- Optional Primary Migration Stack (Artix + dinit; NOT installed automatically) ---
+# ly
+# turnstile
+# turnstile-dinit
+# seatd
+# seatd-dinit
+# connman
+# connman-dinit
+# opendoas
+# TODO: verify repo package name (not found in local sync DB): zzz (provides suspend utility)
