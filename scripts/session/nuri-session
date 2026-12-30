@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-session [OPTIONS] [-- <niri args...>]
+
+Primary session launcher for Niri.
+Does not modify dinit system services, does not invoke sudo/doas, and does not
+hardcode GPU-specific environment variables.
+
+Options:
+  --dry-run   Print resolved environment and command without starting Niri
+  -h, --help  Show this help
+EOF
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if ! nuri_has niri; then
+    nuri_err "Compositor 'niri' is not installed or not in PATH"
+    exit 127
+fi
+
+# Default to primary mode for login sessions unless explicitly overridden.
+export NURI_MODE="${NURI_MODE:-primary}"
+export XDG_CURRENT_DESKTOP="niri"
+export XDG_SESSION_TYPE="wayland"
+export XDG_SESSION_DESKTOP="niri"
+
+# Ensure user-local scripts are reachable without duplicating PATH entries.
+if [[ -n "${HOME:-}" && -d "$HOME/.local/bin" ]]; then
+    case ":${PATH:-}:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) PATH="$HOME/.local/bin${PATH:+:$PATH}"; export PATH ;;
+    esac
+fi
+
+nuri_run="$_script_dir/nuri-run"
+if [[ ! -x "$nuri_run" ]]; then
+    nuri_err "Missing executable dispatcher: $nuri_run"
+    exit 127
+fi
+
+declare -a launch_cmd=()
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    if nuri_has dbus-run-session; then
+        launch_cmd=(dbus-run-session -- "$nuri_run")
+    else
+        nuri_warn "DBUS_SESSION_BUS_ADDRESS is unset and dbus-run-session is unavailable"
+        launch_cmd=("$nuri_run")
+    fi
+else
+    # Preserve existing D-Bus session bus untouched.
+    launch_cmd=("$nuri_run")
+fi
+
+if [[ "$dry_run" == "1" ]]; then
+    export NURI_DRY_RUN=1
+    printf 'XDG_CURRENT_DESKTOP=%q\n' "$XDG_CURRENT_DESKTOP"
+    printf 'XDG_SESSION_TYPE=%q\n' "$XDG_SESSION_TYPE"
+    printf 'XDG_SESSION_DESKTOP=%q\n' "$XDG_SESSION_DESKTOP"
+    printf 'DBUS_WRAP=%q\n' "$([[ "${launch_cmd[0]}" == "dbus-run-session" ]] && printf 'yes' || printf 'no')"
+    if [[ "${launch_cmd[0]}" == "dbus-run-session" ]]; then
+        printf 'SESSION_CMD=%s\n' "$(nuri_print_cmd dbus-run-session -- "$nuri_run" niri "$@")"
+    fi
+    exec "$nuri_run" --dry-run niri "$@"
+fi
+
+exec "${launch_cmd[@]}" niri "$@"

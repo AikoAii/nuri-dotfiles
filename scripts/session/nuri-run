@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-run [OPTIONS] [--] <command> [args...]
+
+Single dispatcher that resolves Nuri config paths for isolated or primary mode.
+
+Options:
+  --dry-run     Print resolved environment and final command without executing
+  --print-env   Print resolved Nuri environment variables and exit 0
+  -h, --help    Show this help
+
+Environment overrides:
+  NURI_MODE         isolated | primary (overrides mode.env)
+  NURI_CONFIG_ROOT  Explicit config root directory
+  NURI_DRY_RUN      Set to 1 to enable dry-run mode
+  NURI_NIRI_CONFIG  Explicit Niri config file override
+  NURI_MAKO_CONFIG  Explicit Mako config file override
+  XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_CACHE_HOME
+EOF
+}
+
+print_env() {
+    printf 'NURI_MODE=%q\n' "$NURI_MODE"
+    printf 'NURI_REPO_ROOT=%q\n' "$NURI_REPO_ROOT"
+    printf 'NURI_CONFIG_ROOT=%q\n' "$NURI_CONFIG_ROOT"
+    printf 'NURI_STATE_DIR=%q\n' "$NURI_STATE_DIR"
+    printf 'NURI_CACHE_DIR=%q\n' "$NURI_CACHE_DIR"
+    printf 'NURI_THEME_DIR=%q\n' "$NURI_THEME_DIR"
+    printf 'NURI_MODE_FILE=%q\n' "$NURI_MODE_FILE"
+    printf 'NURI_NESTED=%q\n' "${NURI_NESTED:-0}"
+    printf 'XDG_CONFIG_HOME=%q\n' "$NURI_XDG_CONFIG_HOME"
+    printf 'XDG_STATE_HOME=%q\n' "$NURI_XDG_STATE_HOME"
+    printf 'XDG_CACHE_HOME=%q\n' "$NURI_XDG_CACHE_HOME"
+    [[ -n "${NURI_LOCAL_KDL:-}" ]] && printf 'NURI_LOCAL_KDL=%q\n' "$NURI_LOCAL_KDL" || true
+}
+
+require_config_file() {
+    local app="$1"
+    local file="$2"
+    if [[ ! -r "$file" ]]; then
+        nuri_err "Missing config for '$app': $file (refusing to fall back to default ~/.config)"
+        return 1
+    fi
+}
+
+dry_run="${NURI_DRY_RUN:-0}"
+only_print_env=0
+
+while (( $# > 0 )); do
+    case "$1" in
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        --print-env)
+            only_print_env=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+nuri_resolve_context
+
+if (( only_print_env == 1 )); then
+    print_env
+    exit 0
+fi
+
+if (( $# == 0 )); then
+    nuri_err "No command specified"
+    usage >&2
+    exit 2
+fi
+
+target="$1"
+shift
+target_name="${target##*/}"
+
+declare -a cmd=()
+
+case "$target_name" in
+    niri)
+        cfg="${NURI_NIRI_CONFIG:-$NURI_CONFIG_ROOT/niri/config.kdl}"
+        if [[ "$dry_run" == "1" ]]; then
+            if [[ ! -r "$cfg" ]]; then
+                nuri_err "Missing config for 'niri': $cfg (refusing to fall back to default ~/.config/niri)"
+                print_env >&2
+                exit 1
+            fi
+        else
+            require_config_file "niri" "$cfg"
+        fi
+        cmd=("$target" -c "$cfg" "$@")
+        ;;
+    waybar)
+        cfg="$NURI_CONFIG_ROOT/waybar/config.jsonc"
+        css="$NURI_CONFIG_ROOT/waybar/style.css"
+        require_config_file "waybar" "$cfg"
+        require_config_file "waybar" "$css"
+        cmd=("$target" -c "$cfg" -s "$css" "$@")
+        ;;
+    mako)
+        cfg="${NURI_MAKO_CONFIG:-$NURI_CONFIG_ROOT/mako/config}"
+        require_config_file "mako" "$cfg"
+        cmd=("$target" -c "$cfg" "$@")
+        ;;
+    rofi)
+        cfg="$NURI_CONFIG_ROOT/rofi/config.rasi"
+        require_config_file "rofi" "$cfg"
+        cmd=("$target" -config "$cfg" "$@")
+        ;;
+    swaylock)
+        cfg="$NURI_CONFIG_ROOT/swaylock/config"
+        require_config_file "swaylock" "$cfg"
+        cmd=("$target" -C "$cfg" "$@")
+        ;;
+    swayidle)
+        cfg="$NURI_CONFIG_ROOT/swayidle/config"
+        require_config_file "swayidle" "$cfg"
+        cmd=("$target" -C "$cfg" "$@")
+        ;;
+    wlogout)
+        layout="$NURI_CONFIG_ROOT/wlogout/layout"
+        css="$NURI_CONFIG_ROOT/wlogout/style.css"
+        require_config_file "wlogout" "$layout"
+        require_config_file "wlogout" "$css"
+        cmd=("$target" -l "$layout" -C "$css" "$@")
+        ;;
+    foot)
+        cfg="$NURI_CONFIG_ROOT/foot/foot.ini"
+        require_config_file "foot" "$cfg"
+        cmd=("$target" -c "$cfg" "$@")
+        ;;
+    *)
+        cmd=("$target" "$@")
+        ;;
+esac
+
+export NURI_MODE NURI_REPO_ROOT NURI_CONFIG_ROOT NURI_STATE_DIR NURI_CACHE_DIR NURI_THEME_DIR NURI_MODE_FILE
+export XDG_CONFIG_HOME="$NURI_XDG_CONFIG_HOME"
+export XDG_STATE_HOME="$NURI_XDG_STATE_HOME"
+export XDG_CACHE_HOME="$NURI_XDG_CACHE_HOME"
+
+if [[ "$dry_run" == "1" ]]; then
+    print_env
+    printf 'CMD=%s\n' "$(nuri_print_cmd "${cmd[@]}")"
+    exit 0
+fi
+
+if ! nuri_has "$target"; then
+    nuri_err "Command not found: $target"
+    exit 127
+fi
+
+exec "${cmd[@]}"

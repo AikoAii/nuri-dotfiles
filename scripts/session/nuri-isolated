@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+_script_path="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    _script_path="$(readlink -f -- "$_script_path" 2>/dev/null || printf '%s' "$_script_path")"
+fi
+_script_dir="$(cd -P -- "$(dirname -- "$_script_path")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=../lib/common.sh
+source "$_script_dir/../lib/common.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: nuri-isolated [OPTIONS] [-- <niri args...>]
+
+Run Nuri in an isolated test environment directly from the repository (or a
+specified config root) without touching ~/.config/niri or ~/.config/nuri.
+
+Options:
+  --repo <dir>     Config root directory (default: <repo>/config)
+  --dry-run        Print resolved environment and invoke nuri-run in dry-run mode
+  --print-env      Print resolved isolated environment and exit 0
+  --nested         Force NURI_NESTED=1 (skip global background daemons)
+  --no-nested      Force NURI_NESTED=0
+  --dbus-isolated  Wrap launch with dbus-run-session for isolated notifications
+  --keep-temp      Preserve auto-created temp directory on exit
+  -h, --help       Show this help
+EOF
+}
+
+CREATED_TMP_DIR=""
+keep_temp=0
+
+# shellcheck disable=SC2329
+cleanup() {
+    if [[ -n "$CREATED_TMP_DIR" && "$keep_temp" -eq 0 && -d "$CREATED_TMP_DIR" ]]; then
+        rm -rf -- "$CREATED_TMP_DIR"
+    fi
+}
+trap cleanup EXIT INT TERM
+
+nuri_init_xdg
+
+repo_config_dir="$NURI_REPO_ROOT/config"
+dry_run="${NURI_DRY_RUN:-0}"
+only_print_env=0
+nested_override="${NURI_NESTED:-}"
+dbus_isolated=0
+
+while (( $# > 0 )); do
+    case "$1" in
+        --repo)
+            if (( $# < 2 )); then
+                nuri_err "Option --repo requires a directory argument"
+                exit 2
+            fi
+            repo_config_dir="$2"
+            shift 2
+            ;;
+        --repo=*)
+            repo_config_dir="${1#*=}"
+            shift
+            ;;
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        --print-env)
+            only_print_env=1
+            shift
+            ;;
+        --nested)
+            nested_override=1
+            shift
+            ;;
+        --no-nested)
+            nested_override=0
+            shift
+            ;;
+        --dbus-isolated)
+            dbus_isolated=1
+            shift
+            ;;
+        --keep-temp)
+            keep_temp=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            nuri_err "Unknown option: $1"
+            usage >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+# Validate config root path without creating or touching ~/.config/niri or ~/.config/nuri.
+if [[ -e "$repo_config_dir" && ! -d "$repo_config_dir" ]]; then
+    nuri_err "--repo path is not a directory: $repo_config_dir"
+    exit 2
+fi
+if [[ ! -d "$repo_config_dir" ]]; then
+    if [[ "$only_print_env" -eq 1 || "$dry_run" == "1" ]]; then
+        nuri_warn "Config root directory does not exist yet: $repo_config_dir"
+    else
+        nuri_err "Config root directory not found: $repo_config_dir"
+        exit 1
+    fi
+fi
+
+# Resolve absolute path if directory already exists.
+if [[ -d "$repo_config_dir" ]]; then
+    repo_config_dir="$(cd -P -- "$repo_config_dir" && pwd -P)"
+fi
+
+# Create a private temp directory only when caller did not supply both state and cache dirs.
+iso_state_home="${XDG_STATE_HOME:-}"
+iso_cache_home="${XDG_CACHE_HOME:-}"
+
+if [[ -z "$iso_state_home" || -z "$iso_cache_home" ]]; then
+    CREATED_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nuri-isolated.XXXXXX")"
+    [[ -z "$iso_state_home" ]] && iso_state_home="$CREATED_TMP_DIR/state"
+    [[ -z "$iso_cache_home" ]] && iso_cache_home="$CREATED_TMP_DIR/cache"
+fi
+
+iso_state_dir="$iso_state_home/nuri"
+iso_cache_dir="$iso_cache_home/nuri"
+iso_theme_dir="$iso_cache_dir/theme"
+iso_runtime_stub_dir="$iso_cache_dir/runtime"
+iso_local_kdl="$iso_runtime_stub_dir/local.kdl"
+
+mkdir -p -- "$iso_state_dir" "$iso_cache_dir" "$iso_theme_dir" "$iso_runtime_stub_dir"
+chmod 700 -- "$iso_state_dir" "$iso_cache_dir" "$iso_theme_dir" "$iso_runtime_stub_dir"
+
+if [[ ! -e "$iso_local_kdl" ]]; then
+    printf '// nuri-isolated empty local override stub\n' > "$iso_local_kdl"
+fi
+
+# Auto-detect nested session when WAYLAND_DISPLAY is already active.
+if [[ -n "$nested_override" ]]; then
+    case "$nested_override" in
+        0|1) iso_nested="$nested_override" ;;
+        *)
+            nuri_err "Invalid NURI_NESTED value: $nested_override (expected 0 or 1)"
+            exit 2
+            ;;
+    esac
+elif [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    iso_nested=1
+else
+    iso_nested=0
+fi
+
+export NURI_MODE="isolated"
+export NURI_NESTED="$iso_nested"
+export NURI_CONFIG_ROOT="$repo_config_dir"
+export NURI_STATE_DIR="$iso_state_dir"
+export NURI_CACHE_DIR="$iso_cache_dir"
+export NURI_THEME_DIR="$iso_theme_dir"
+export NURI_MODE_FILE="$iso_state_dir/mode.env"
+export NURI_RUNTIME_STUB_DIR="$iso_runtime_stub_dir"
+export NURI_LOCAL_KDL="$iso_local_kdl"
+export XDG_STATE_HOME="$iso_state_home"
+export XDG_CACHE_HOME="$iso_cache_home"
+export XDG_CURRENT_DESKTOP="niri"
+export XDG_SESSION_TYPE="wayland"
+export XDG_SESSION_DESKTOP="niri"
+
+nuri_run="$_script_dir/nuri-run"
+if [[ ! -x "$nuri_run" ]]; then
+    nuri_err "Missing executable dispatcher: $nuri_run"
+    exit 127
+fi
+
+if (( only_print_env == 1 )); then
+    "$nuri_run" --print-env
+    exit 0
+fi
+
+declare -a launch_cmd=("$nuri_run")
+if (( dbus_isolated == 1 )); then
+    if nuri_has dbus-run-session; then
+        launch_cmd=(dbus-run-session -- "$nuri_run")
+    else
+        nuri_warn "--dbus-isolated requested but dbus-run-session is not installed"
+    fi
+fi
+
+if [[ "$dry_run" == "1" ]]; then
+    export NURI_DRY_RUN=1
+    printf 'NURI_ISOLATED_TEMP=%q\n' "$CREATED_TMP_DIR"
+    printf 'DBUS_ISOLATED=%q\n' "$([[ "$dbus_isolated" -eq 1 && "${launch_cmd[0]}" == "dbus-run-session" ]] && printf 'yes' || printf 'no')"
+    # Run as child (not exec) so EXIT trap cleans up auto-created temp dir.
+    rc=0
+    "$nuri_run" --dry-run niri "$@" || rc=$?
+    exit "$rc"
+fi
+
+# Note: when running live, do NOT exec if CREATED_TMP_DIR must be cleaned up on exit.
+rc=0
+"${launch_cmd[@]}" niri "$@" || rc=$?
+exit "$rc"
